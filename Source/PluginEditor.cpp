@@ -440,8 +440,6 @@ ShotgunEditor::ShotgunEditor(ShotgunProcessor& p)
     : juce::AudioProcessorEditor(&p), proc(p), screen(p)
 {
     setLookAndFeel(&look);
-    setSize(1100, 700);
-    setResizable(false, false);
 
     addAndMakeVisible(screen);
 
@@ -464,6 +462,9 @@ ShotgunEditor::ShotgunEditor(ShotgunProcessor& p)
     mixSlider.onValueChange = [this] { setHint(pMix); };
 
     setHint(-1);
+    setResizable(false, false);
+    setSize(1100, 700); // last, so resized() lays out every child
+    resized();
     startTimerHz(30);
 }
 
@@ -565,6 +566,7 @@ void ShotgunEditor::paint(juce::Graphics& g)
     const int ms = (int) std::lround((double) proc.getLatencySamples() * 1000.0 / sr);
     g.setFont(font(10.0f));
     g.drawText("LATENCY  " + juce::String(ms) + " ms", 940, 28, 136, 14, juce::Justification::centredRight, false);
+    g.drawText("BUILD 2", 940, 44, 136, 14, juce::Justification::centredRight, false);
 
     // hint bar
     const juce::Rectangle<float> hb(24.0f, 652.0f, 1052.0f, 28.0f);
