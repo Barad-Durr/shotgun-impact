@@ -6,6 +6,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "Params.h"
+#include "Exporter.h"
 #include "Engine.h"
 
 class ShotgunProcessor : public juce::AudioProcessor
@@ -49,6 +50,18 @@ public:
     void selectSound(int layer, const juce::String& fileName); // "" = synth
     void stepSound(int layer, int direction);             // next / previous in the list
 
+    // ---- built-in synth: variant number per layer, and the place for the tail ----
+    int getVariant(int layer) const { return variant[(size_t) layer].load(); }
+    void stepVariant(int layer, int direction);           // next / previous synth variant (never below 0)
+    int getTailEnv() const { return tailEnv.load(); }
+
+    // ---- save one layer as a WAV file (to drag onto a track, or to keep) ----
+    juce::File getExportFolder() const;                  // where files go (remembered); default Music/Shotgun Impact Exports
+    void setExportFolder(const juce::File& folder);
+    juce::File defaultExportFile(int layer) const;        // a new name in Music/Shotgun Impact Exports
+    bool exportLayerTo(int layer, const juce::File& target); // false = nothing to save (e.g. the knob is at zero)
+    void setTailEnv(int env);
+
     // ---- live data for the editor ----
     sgi::Engine& getEngine() { return engine; }
     std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f };
@@ -58,6 +71,10 @@ private:
     void reloadAllSamples();
 
     sgi::Engine engine;
+    std::array<std::atomic<int>, sgi::NumLayers> variant {};
+    std::atomic<int> tailEnv { 0 };
+    void readChoicesFromState();
+    void fillParams(sgi::Params& p) const;
     std::array<std::atomic<float>*, NumParams> raw {};
     juce::AudioFormatManager formats;
     double hostRate = 48000.0;

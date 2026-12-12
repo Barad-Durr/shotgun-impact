@@ -1,4 +1,6 @@
 #pragma once
+#include <string>
+#include <vector>
 #include "Engine.h"
 
 // All knobs run 0..1. The editor shows them as 0..100.
@@ -9,8 +11,13 @@ enum ParamIndex
     pBody, pBodyWidth,
     pTail, pTailSize, pTailWidth,
     pDistance, pGlue, pMix,
-    NumParams
+    pFxBase, // 7 more per layer (punch, kick, crack, body, tail): see fxIndex()
+    NumParams = pFxBase + 5 * 7
 };
+
+// the extra controls every one of the five layers has
+enum FxField { fLow = 0, fHigh, fFreq, fGain, fDrive, fSolo, fMute, fEqOn, fDriveOn, NumFx };
+constexpr int fxIndex(int layer, int field) { return pFxBase + layer * NumFx + field; }
 
 struct ParamDef
 {
@@ -21,23 +28,42 @@ struct ParamDef
 
 inline const ParamDef* paramDefs()
 {
-    static const ParamDef defs[NumParams] = {
-        { "punch", "Punch", 0.50f },
-        { "kick", "Kick", 0.50f },
-        { "kickTune", "Kick Tune", 0.40f },
-        { "crack", "Crack", 0.40f },
-        { "crackBright", "Crack Bright", 0.50f },
-        { "crackWidth", "Crack Width", 0.50f },
-        { "body", "Body", 0.40f },
-        { "bodyWidth", "Body Width", 0.50f },
-        { "tail", "Tail", 0.30f },
-        { "tailSize", "Tail Size", 0.50f },
-        { "tailWidth", "Tail Width", 0.50f },
-        { "distance", "Distance", 0.00f },
-        { "glue", "Glue", 0.30f },
-        { "mix", "Mix", 1.00f },
-    };
-    return defs;
+    static std::vector<std::string> keep; // owns the texts used by the table below
+    static std::vector<ParamDef> defs;
+    if (defs.empty())
+    {
+        const ParamDef first[pFxBase] = {
+            { "punch", "Punch", 0.50f },
+            { "kick", "Kick", 0.50f },
+            { "kickTune", "Kick Tune", 0.40f },
+            { "crack", "Crack", 0.40f },
+            { "crackBright", "Crack Bright", 0.50f },
+            { "crackWidth", "Crack Width", 0.50f },
+            { "body", "Body", 0.40f },
+            { "bodyWidth", "Body Width", 0.50f },
+            { "tail", "Tail", 0.30f },
+            { "tailSize", "Tail Size", 0.50f },
+            { "tailWidth", "Tail Width", 0.50f },
+            { "distance", "Distance", 0.00f },
+            { "glue", "Glue", 0.30f },
+            { "mix", "Mix", 1.00f },
+        };
+        const char* lay[5] = { "punch", "kick", "crack", "body", "tail" };
+        const char* layNice[5] = { "Punch", "Kick", "Crack", "Body", "Tail" };
+        const char* field[NumFx] = { "LowCut", "HighCut", "EqFreq", "EqGain", "Drive", "Solo", "Mute", "EqOn", "DriveOn" };
+        const char* fieldNice[NumFx] = { "Low Cut", "High Cut", "EQ Freq", "EQ Gain", "Drive", "Solo", "Mute", "EQ On", "Drive On" };
+        const float fdef[NumFx] = { 0.0f, 1.0f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f };
+        keep.reserve((size_t) NumParams * 2);
+        for (int i = 0; i < pFxBase; ++i) defs.push_back(first[i]);
+        for (int l = 0; l < 5; ++l)
+            for (int f = 0; f < NumFx; ++f)
+            {
+                keep.push_back(std::string(lay[l]) + field[f]);
+                keep.push_back(std::string(layNice[l]) + " " + fieldNice[f]);
+                defs.push_back({ keep[keep.size() - 2].c_str(), keep[keep.size() - 1].c_str(), fdef[f] });
+            }
+    }
+    return defs.data();
 }
 
 // The five layers that can use the user's own sounds.

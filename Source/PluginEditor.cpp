@@ -4,11 +4,11 @@ using namespace ui;
 
 namespace
 {
-const char* kHintTitle[NumParams] = {
+const char* kHintTitle[pFxBase] = {
     "PUNCH", "KICK", "KICK  \xc2\xb7  TUNE", "CRACK", "CRACK  \xc2\xb7  BRIGHT", "CRACK  \xc2\xb7  WIDTH",
     "BODY", "BODY  \xc2\xb7  WIDTH", "TAIL", "TAIL  \xc2\xb7  SIZE", "TAIL  \xc2\xb7  WIDTH", "DISTANCE", "GLUE", "MIX"
 };
-const char* kHintText[NumParams] = {
+const char* kHintText[pFxBase] = {
     "Makes the hit of your shot harder and sharper.",
     "Adds a deep low boom under the shot. Turn right for more.",
     "Lower = deeper, slower thump.  Higher = tighter, punchier.",
@@ -27,6 +27,7 @@ const char* kHintText[NumParams] = {
 
 juce::Colour hintColourFor(int idx)
 {
+    if (idx < 0) return kAccent;
     if (idx <= pPunch) return kPunch;
     if (idx <= pKickTune) return kKick;
     if (idx <= pCrackWidth) return kCrack;
@@ -151,6 +152,15 @@ void KnobBox::paint(juce::Graphics& g)
 }
 
 // =====================================================================================
+namespace
+{
+const char* kEnvLong[sgi::kNumEnv] = {
+    "FIELD  -  open field", "FOREST  -  trees all around", "STREET  -  between buildings", "ROOM  -  small room",
+    "HALL  -  big hall", "HANGAR  -  metal hangar", "TUNNEL  -  long echo", "CAVE  -  stone and dark"
+};
+constexpr int kArrowW = 20;
+}
+
 void SoundBox::paint(juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat().reduced(0.5f);
@@ -161,16 +171,50 @@ void SoundBox::paint(juce::Graphics& g)
 
     const juce::String name = proc.getSoundName(layer);
     const bool synth = name.isEmpty();
-    const juce::String label = synth ? juce::String("SYNTH ") + layerName(layer) : name;
-    g.setColour(synth ? col : kText);
-    g.setFont(font(11.0f));
-    g.drawFittedText(label, getLocalBounds().reduced(9, 0).withTrimmedRight(18), juce::Justification::centredLeft, 1);
+    const juce::String synthName = layer == sgi::LTail ? juce::String("SYNTH ") + sgi::envName(proc.getTailEnv())
+                                                        : juce::String("SYNTH ") + layerName(layer);
+    const int w = getWidth(), h = getHeight();
 
-    juce::Path tri;
-    const float cx = (float) getWidth() - 15.0f, cy = (float) getHeight() * 0.5f;
-    tri.addTriangle(cx - 4.0f, cy - 2.0f, cx + 4.0f, cy - 2.0f, cx, cy + 3.0f);
-    g.setColour(kDim);
-    g.fillPath(tri);
+    // the two arrows: next / previous variant (or next / previous file of the folder)
+    g.setColour(col);
+    for (int side = 0; side < 2; ++side)
+    {
+        const float cx = side == 0 ? (float) kArrowW * 0.5f + 1.0f : (float) w - (float) kArrowW * 0.5f - 1.0f;
+        const float cy = (float) h * 0.5f, s = side == 0 ? -1.0f : 1.0f;
+        juce::Path tri;
+        tri.addTriangle(cx - s * 3.0f, cy - 4.5f, cx - s * 3.0f, cy + 4.5f, cx + s * 3.5f, cy);
+        g.fillPath(tri);
+    }
+    g.setColour(juce::Colour(40, 43, 49));
+    g.fillRect((float) kArrowW, 5.0f, 1.0f, (float) h - 10.0f);
+    g.fillRect((float) (w - kArrowW), 5.0f, 1.0f, (float) h - 10.0f);
+
+    const juce::Rectangle<int> zone(kArrowW + 6, 0, w - 2 * kArrowW - 12, h);
+    g.setColour(synth ? col : kText);
+    g.setFont(font(10.0f));
+    if (synth)
+    {
+        g.drawFittedText(synthName, zone.withTrimmedRight(14), juce::Justification::centredLeft, 1, 0.75f);
+        g.setColour(kDim);
+        g.setFont(font(9.0f));
+        g.drawText(juce::String(proc.getVariant(layer) + 1), zone, juce::Justification::centredRight, false);
+    }
+    else
+        g.drawFittedText(name, zone, juce::Justification::centredLeft, 1, 0.75f);
+}
+
+void SoundBox::mouseDown(const juce::MouseEvent& e)
+{
+    const int x = e.getPosition().x;
+    if (x < kArrowW || x > getWidth() - kArrowW)
+    {
+        const int dir = x < kArrowW ? -1 : 1;
+        if (proc.getSoundName(layer).isEmpty()) proc.stepVariant(layer, dir);
+        else proc.stepSound(layer, dir);
+        repaint();
+        return;
+    }
+    showMenu();
 }
 
 void SoundBox::showMenu()
@@ -178,7 +222,13 @@ void SoundBox::showMenu()
     juce::PopupMenu m;
     const juce::String current = proc.getSoundName(layer);
     const juce::StringArray names = proc.listSounds(layer);
-    m.addItem(1, juce::String("SYNTH ") + layerName(layer), true, current.isEmpty());
+    if (layer == sgi::LTail)
+    {
+        for (int e = 0; e < sgi::kNumEnv; ++e)
+            m.addItem(10 + e, juce::String::fromUTF8(kEnvLong[e]), true, current.isEmpty() && proc.getTailEnv() == e);
+    }
+    else
+        m.addItem(1, juce::String("SYNTH ") + layerName(layer), true, current.isEmpty());
     m.addSeparator();
     for (int i = 0; i < names.size(); ++i)
         m.addItem(100 + i, names[i], true, names[i] == current);
@@ -188,12 +238,17 @@ void SoundBox::showMenu()
     m.addItem(9000, "+  Add my sounds...");
 
     juce::Component::SafePointer<SoundBox> safe(this);
-    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMinimumWidth(juce::jmax(160, getWidth())),
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMinimumWidth(juce::jmax(200, getWidth())),
                     [safe, names](int result)
                     {
                         if (safe == nullptr || result == 0)
                             return;
                         if (result == 1) safe->proc.selectSound(safe->layer, juce::String());
+                        else if (result >= 10 && result < 10 + sgi::kNumEnv)
+                        {
+                            safe->proc.setTailEnv(result - 10);
+                            safe->proc.selectSound(safe->layer, juce::String());
+                        }
                         else if (result == 9000) safe->chooseFolder();
                         else if (result >= 100 && result < 9000 && (result - 100) < names.size())
                             safe->proc.selectSound(safe->layer, names[result - 100]);
@@ -308,6 +363,375 @@ void ShotScreen::paint(juce::Graphics& g)
 }
 
 // =====================================================================================
+namespace
+{
+constexpr float kEqPad = 7.0f;
+constexpr float kEqRange = 18.0f; // the graph shows +-18 dB
+}
+
+EqBox::EqBox(juce::AudioProcessorValueTreeState& a, int layerIndex, juce::Colour c)
+    : apvts(a), layer(layerIndex), col(c)
+{
+    startTimerHz(15);
+}
+
+float EqBox::get(int field) const
+{
+    return apvts.getRawParameterValue(paramDefs()[fxIndex(layer, field)].id)->load();
+}
+
+void EqBox::set(int field, float v)
+{
+    if (auto* p = apvts.getParameter(paramDefs()[fxIndex(layer, field)].id))
+        p->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, v));
+}
+
+float EqBox::xOfHz(float hz) const
+{
+    const float t = std::log10(std::max(20.0f, hz) / 20.0f) / 3.0f;
+    return kEqPad + juce::jlimit(0.0f, 1.0f, t) * ((float) getWidth() - 2.0f * kEqPad);
+}
+
+float EqBox::hzOfX(float x) const
+{
+    const float t = juce::jlimit(0.0f, 1.0f, (x - kEqPad) / ((float) getWidth() - 2.0f * kEqPad));
+    return 20.0f * std::pow(1000.0f, t);
+}
+
+float EqBox::yOfDb(float db) const
+{
+    const float half = (float) getHeight() * 0.5f;
+    return half - juce::jlimit(-kEqRange, kEqRange, db) / kEqRange * (half - kEqPad);
+}
+
+float EqBox::dbOfY(float y) const
+{
+    const float half = (float) getHeight() * 0.5f;
+    return juce::jlimit(-kEqRange, kEqRange, (half - y) / (half - kEqPad) * kEqRange);
+}
+
+float EqBox::curveDb(float hz) const
+{
+    const float sr = 48000.0f;
+    float db = 0.0f;
+    const float low = get(fLow), high = get(fHigh), fr = get(fFreq), gn = get(fGain);
+    if (low > 0.004f) { sgi::dsp::Biquad b; b.set(1, sgi::fxmap::lowHz(low), sgi::fxmap::kCutQ, sr); db += b.magDb(hz, sr); }
+    if (high < 0.996f) { sgi::dsp::Biquad b; b.set(0, sgi::fxmap::highHz(high), sgi::fxmap::kCutQ, sr); db += b.magDb(hz, sr); }
+    if (std::fabs(sgi::fxmap::bellDb(gn)) > 0.05f) { sgi::dsp::Biquad b; b.setPeak(sgi::fxmap::bellHz(fr), sgi::fxmap::kBellQ, sgi::fxmap::bellDb(gn), sr); db += b.magDb(hz, sr); }
+    return db;
+}
+
+void EqBox::timerCallback()
+{
+    const float sum = get(fLow) * 1.0f + get(fHigh) * 3.1f + get(fFreq) * 7.3f + get(fGain) * 13.7f;
+    if (std::fabs(sum - lastSum) > 1.0e-6f) { lastSum = sum; repaint(); }
+}
+
+int EqBox::nearestHandle(float x, float y) const
+{
+    const float lowHz = get(fLow) > 0.004f ? sgi::fxmap::lowHz(get(fLow)) : 20.0f;
+    const float highHz = get(fHigh) < 0.996f ? sgi::fxmap::highHz(get(fHigh)) : 20000.0f;
+    const float hx[3] = { xOfHz(lowHz), xOfHz(sgi::fxmap::bellHz(get(fFreq))), xOfHz(highHz) };
+    const float hy[3] = { yOfDb(curveDb(lowHz)), yOfDb(sgi::fxmap::bellDb(get(fGain))), yOfDb(curveDb(highHz)) };
+    int best = -1;
+    float bestD = 16.0f * 16.0f;
+    for (int i = 0; i < 3; ++i)
+    {
+        const float d = (hx[i] - x) * (hx[i] - x) + (hy[i] - y) * (hy[i] - y);
+        if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+}
+
+void EqBox::paint(juce::Graphics& g)
+{
+    const auto b = getLocalBounds().toFloat();
+    g.setColour(juce::Colour(11, 12, 14));
+    g.fillRoundedRectangle(b, 6.0f);
+    g.setColour(juce::Colour(40, 43, 49));
+    g.drawRoundedRectangle(b.reduced(0.5f), 6.0f, 1.0f);
+
+    // grid: 100 Hz, 1 kHz, 10 kHz and 0 dB
+    g.setColour(juce::Colour(27, 29, 34));
+    for (float hz : { 100.0f, 1000.0f, 10000.0f }) g.drawVerticalLine((int) xOfHz(hz), 3.0f, b.getBottom() - 3.0f);
+    g.setColour(juce::Colour(44, 47, 54));
+    g.drawHorizontalLine((int) yOfDb(0.0f), kEqPad, b.getRight() - kEqPad);
+
+    juce::Path line, fill;
+    const int steps = 64;
+    const float y0 = yOfDb(0.0f);
+    fill.startNewSubPath(xOfHz(20.0f), y0);
+    for (int i = 0; i <= steps; ++i)
+    {
+        const float hz = 20.0f * std::pow(1000.0f, (float) i / (float) steps);
+        const float x = xOfHz(hz), y = yOfDb(curveDb(hz));
+        if (i == 0) line.startNewSubPath(x, y); else line.lineTo(x, y);
+        fill.lineTo(x, y);
+    }
+    fill.lineTo(xOfHz(20000.0f), y0);
+    fill.closeSubPath();
+    g.setColour(col.withAlpha(0.20f));
+    g.fillPath(fill);
+    g.setColour(col);
+    g.strokePath(line, juce::PathStrokeType(1.8f));
+
+    // the three dots
+    const bool lowOn = get(fLow) > 0.004f, highOn = get(fHigh) < 0.996f;
+    const float lowHz = lowOn ? sgi::fxmap::lowHz(get(fLow)) : 20.0f;
+    const float highHz = highOn ? sgi::fxmap::highHz(get(fHigh)) : 20000.0f;
+    const float hx[3] = { xOfHz(lowHz), xOfHz(sgi::fxmap::bellHz(get(fFreq))), xOfHz(highHz) };
+    const float hy[3] = { yOfDb(curveDb(lowHz)), yOfDb(sgi::fxmap::bellDb(get(fGain))), yOfDb(curveDb(highHz)) };
+    const bool on[3] = { lowOn, std::fabs(sgi::fxmap::bellDb(get(fGain))) > 0.05f, highOn };
+    for (int i = 0; i < 3; ++i)
+    {
+        const float r = dragging == i ? 5.5f : 4.5f;
+        g.setColour(juce::Colour(11, 12, 14));
+        g.fillEllipse(hx[i] - r - 1.5f, hy[i] - r - 1.5f, 2 * r + 3.0f, 2 * r + 3.0f);
+        g.setColour(on[i] ? col : kDim);
+        if (on[i] || dragging == i) g.fillEllipse(hx[i] - r, hy[i] - r, 2 * r, 2 * r);
+        else g.drawEllipse(hx[i] - r, hy[i] - r, 2 * r, 2 * r, 1.4f);
+    }
+}
+
+void EqBox::mouseDown(const juce::MouseEvent& e)
+{
+    const auto pos = e.getPosition();
+    dragging = nearestHandle((float) pos.x, (float) pos.y);
+    if (dragging < 0) dragging = 1; // a click in empty space moves the middle dot there
+    const int fields[2][2] = { { fLow, -1 }, { fFreq, fGain } };
+    const int fs[3][2] = { { fields[0][0], -1 }, { fields[1][0], fields[1][1] }, { fHigh, -1 } };
+    for (int j = 0; j < 2; ++j)
+        if (fs[dragging][j] >= 0)
+            if (auto* p = apvts.getParameter(paramDefs()[fxIndex(layer, fs[dragging][j])].id)) p->beginChangeGesture();
+    mouseDrag(e);
+    repaint();
+}
+
+void EqBox::mouseDrag(const juce::MouseEvent& e)
+{
+    if (dragging < 0) return;
+    const auto pos = e.getPosition();
+    const float hz = hzOfX((float) pos.x);
+    if (dragging == 0) set(fLow, std::log(std::max(20.0f, hz) / 20.0f) / std::log(100.0f));
+    else if (dragging == 2) set(fHigh, std::log(std::max(200.0f, hz) / 200.0f) / std::log(100.0f));
+    else
+    {
+        set(fFreq, std::log(std::max(40.0f, hz) / 40.0f) / std::log(400.0f));
+        set(fGain, dbOfY((float) pos.y) / 36.0f + 0.5f);
+    }
+}
+
+void EqBox::mouseUp(const juce::MouseEvent&)
+{
+    if (dragging >= 0)
+    {
+        const int fs[3][2] = { { fLow, -1 }, { fFreq, fGain }, { fHigh, -1 } };
+        for (int j = 0; j < 2; ++j)
+            if (fs[dragging][j] >= 0)
+                if (auto* p = apvts.getParameter(paramDefs()[fxIndex(layer, fs[dragging][j])].id)) p->endChangeGesture();
+    }
+    dragging = -1;
+    repaint();
+}
+
+void EqBox::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    const auto pos = e.getPosition();
+    const int h = nearestHandle((float) pos.x, (float) pos.y);
+    if (h == 0) set(fLow, 0.0f);
+    else if (h == 2) set(fHigh, 1.0f);
+    else if (h == 1) { set(fGain, 0.5f); set(fFreq, 0.5f); }
+    repaint();
+}
+
+// =====================================================================================
+LayerButton::LayerButton(juce::AudioProcessorValueTreeState& a, int layerIndex, bool isSolo)
+    : apvts(a), layer(layerIndex), solo(isSolo)
+{
+    startTimerHz(10);
+}
+
+bool LayerButton::isOn() const
+{
+    return apvts.getRawParameterValue(paramDefs()[fxIndex(layer, solo ? fSolo : fMute)].id)->load() > 0.5f;
+}
+
+void LayerButton::mouseDown(const juce::MouseEvent&)
+{
+    if (auto* p = apvts.getParameter(paramDefs()[fxIndex(layer, solo ? fSolo : fMute)].id))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(isOn() ? 0.0f : 1.0f);
+        p->endChangeGesture();
+    }
+    repaint();
+}
+
+void LayerButton::paint(juce::Graphics& g)
+{
+    const auto b = getLocalBounds().toFloat().reduced(0.5f);
+    const bool on = isOn();
+    const juce::Colour c = solo ? juce::Colour(255, 200, 60) : juce::Colour(235, 72, 52);
+    if (on)
+    {
+        g.setColour(c);
+        g.fillRoundedRectangle(b, 4.0f);
+    }
+    else
+    {
+        g.setColour(hover ? c.withAlpha(0.8f) : juce::Colour(58, 62, 70));
+        g.drawRoundedRectangle(b, 4.0f, 1.2f);
+    }
+    g.setColour(on ? juce::Colour(14, 15, 17) : (hover ? c : kDim));
+    g.setFont(font(10.0f));
+    g.drawText(solo ? "S" : "M", getLocalBounds(), juce::Justification::centred, false);
+}
+
+// =====================================================================================
+void ExportButton::paint(juce::Graphics& g)
+{
+    const auto b = getLocalBounds().toFloat().reduced(0.5f);
+    g.setColour(flash ? col : juce::Colour(11, 12, 14));
+    g.fillRoundedRectangle(b, 6.0f);
+    g.setColour(hover || flash ? col : juce::Colour(58, 62, 70));
+    g.drawRoundedRectangle(b, 6.0f, hover ? 1.4f : 1.0f);
+    const juce::Colour ink = flash ? juce::Colour(14, 15, 17) : (hover ? col : kText);
+    // arrow pointing down into a tray
+    const float cx = 15.0f, cy = (float) getHeight() * 0.5f;
+    g.setColour(ink);
+    g.drawLine(cx, cy - 7.0f, cx, cy + 2.0f, 1.8f);
+    juce::Path tri;
+    tri.addTriangle(cx - 4.5f, cy - 1.0f, cx + 4.5f, cy - 1.0f, cx, cy + 4.5f);
+    g.fillPath(tri);
+    g.drawLine(cx - 6.0f, cy + 8.0f, cx + 6.0f, cy + 8.0f, 1.8f);
+    g.setFont(font(11.0f));
+    g.drawText(flash ? "SAVED" : "WAV", 26, 0, getWidth() - 28, getHeight(), juce::Justification::centred, false);
+}
+
+void ExportButton::done(bool ok)
+{
+    if (onHover) onHover((ok ? 600 : 500) + layer);
+    flash = ok;
+    if (ok) startTimer(1200);
+    repaint();
+}
+
+void ExportButton::mouseDrag(const juce::MouseEvent& e)
+{
+    if (dragStarted || e.mods.isPopupMenu() || e.getDistanceFromDragStart() < 6)
+        return;
+    dragStarted = true;
+    const juce::File f = proc.defaultExportFile(layer);
+    if (!proc.exportLayerTo(layer, f))
+    {
+        done(false);
+        return;
+    }
+    done(true);
+    juce::DragAndDropContainer::performExternalDragDropOfFiles(juce::StringArray(f.getFullPathName()), false, this);
+}
+
+void ExportButton::mouseUp(const juce::MouseEvent& e)
+{
+    if (dragStarted || e.getDistanceFromDragStart() >= 6)
+        return;
+    juce::Component::SafePointer<ExportButton> safe(this);
+    if (e.mods.isPopupMenu()) // right click: where do the files go?
+    {
+        juce::PopupMenu m;
+        m.addItem(1, "Choose the export folder...");
+        m.addItem(2, "Show the export folder");
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+                        [safe](int result)
+                        {
+                            if (safe == nullptr || result == 0)
+                                return;
+                            if (result == 2)
+                            {
+                                safe->proc.getExportFolder().createDirectory();
+                                safe->proc.getExportFolder().revealToUser();
+                                return;
+                            }
+                            safe->chooser = std::make_unique<juce::FileChooser>("Choose the folder for the exported WAV files", safe->proc.getExportFolder(), "*");
+                            safe->chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                                       [safe](const juce::FileChooser& fc)
+                                                       {
+                                                           if (safe == nullptr || !fc.getResult().isDirectory())
+                                                               return;
+                                                           safe->proc.setExportFolder(fc.getResult());
+                                                           if (safe->onHover) safe->onHover(700 + safe->layer);
+                                                       });
+                        });
+        return;
+    }
+    chooser = std::make_unique<juce::FileChooser>("Save this sound as a WAV file", proc.defaultExportFile(layer), "*.wav");
+    chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                             | juce::FileBrowserComponent::warnAboutOverwriting,
+                         [safe](const juce::FileChooser& fc)
+                         {
+                             if (safe == nullptr)
+                                 return;
+                             const juce::File f = fc.getResult();
+                             if (f == juce::File())
+                                 return;
+                             const juce::File target = f.withFileExtension("wav");
+                             if (safe->proc.exportLayerTo(safe->layer, target))
+                                 safe->proc.setExportFolder(target.getParentDirectory()); // next time start here
+                             safe->done(target.existsAsFile());
+                         });
+}
+
+// =====================================================================================
+ChipToggle::ChipToggle(juce::AudioProcessorValueTreeState& a, int layerIndex, int fieldIndex, const char* name, juce::Colour c)
+    : apvts(a), layer(layerIndex), field(fieldIndex), text(name), col(c)
+{
+    lastState = isOn();
+    startTimerHz(10);
+}
+
+bool ChipToggle::isOn() const
+{
+    return apvts.getRawParameterValue(paramDefs()[fxIndex(layer, field)].id)->load() > 0.5f;
+}
+
+void ChipToggle::timerCallback()
+{
+    const bool now = isOn();
+    if (now != lastState) { lastState = now; repaint(); if (onChange) onChange(); }
+}
+
+void ChipToggle::mouseDown(const juce::MouseEvent&)
+{
+    if (auto* p = apvts.getParameter(paramDefs()[fxIndex(layer, field)].id))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(isOn() ? 0.0f : 1.0f);
+        p->endChangeGesture();
+    }
+    lastState = isOn();
+    repaint();
+    if (onChange) onChange();
+}
+
+void ChipToggle::paint(juce::Graphics& g)
+{
+    const bool on = isOn();
+    const auto b = getLocalBounds().toFloat().reduced(0.5f);
+    g.setColour(on ? col.withAlpha(0.16f) : juce::Colour(11, 12, 14));
+    g.fillRoundedRectangle(b, 5.0f);
+    g.setColour(on ? col : (hover ? col.withAlpha(0.7f) : juce::Colour(58, 62, 70)));
+    g.drawRoundedRectangle(b, 5.0f, hover ? 1.4f : 1.0f);
+    g.setColour(on ? col : juce::Colour(70, 73, 80));
+    g.fillEllipse(8.0f, (float) getHeight() * 0.5f - 3.0f, 6.0f, 6.0f);
+    g.setColour(on ? kText : kDim);
+    g.setFont(font(9.5f));
+    g.drawText(text, 17, 0, getWidth() - 36, getHeight(), juce::Justification::centredLeft, false);
+    g.setColour(on ? col : kDim);
+    g.setFont(font(8.5f));
+    g.drawText(on ? "ON" : "OFF", getWidth() - 26, 0, 22, getHeight(), juce::Justification::centredRight, false);
+}
+
+// =====================================================================================
 ModuleCard::ModuleCard(ShotgunProcessor& p, Kind k, std::function<void(int)> hover, std::function<float()> grSource)
     : proc(p), kind(k), getGr(std::move(grSource))
 {
@@ -332,7 +756,35 @@ ModuleCard::ModuleCard(ShotgunProcessor& p, Kind k, std::function<void(int)> hov
     if (kind <= Tail)
     {
         sound = std::make_unique<SoundBox>(p, (int) kind, col);
+        sound->onHover = hover;
         addAndMakeVisible(*sound);
+
+        eq = std::make_unique<EqBox>(ap, (int) kind, col);
+        eq->onHover = hover;
+        addAndMakeVisible(*eq);
+
+        drive = std::make_unique<KnobBox>(ap, fxIndex((int) kind, fDrive), "DRIVE", col, false);
+        drive->onHover = hover;
+        addAndMakeVisible(*drive);
+
+        exportBtn = std::make_unique<ExportButton>(p, (int) kind, col);
+        exportBtn->onHover = hover;
+        addAndMakeVisible(*exportBtn);
+        eqChip = std::make_unique<ChipToggle>(ap, (int) kind, fEqOn, "EQ", col);
+        driveChip = std::make_unique<ChipToggle>(ap, (int) kind, fDriveOn, "DRIVE", col);
+        for (auto* chip : { eqChip.get(), driveChip.get() })
+        {
+            chip->onHover = hover;
+            chip->onChange = [this] { updateChain(); };
+            addAndMakeVisible(*chip);
+        }
+
+        soloBtn = std::make_unique<LayerButton>(ap, (int) kind, true);
+        muteBtn = std::make_unique<LayerButton>(ap, (int) kind, false);
+        soloBtn->onHover = hover;
+        muteBtn->onHover = hover;
+        addAndMakeVisible(*soloBtn);
+        addAndMakeVisible(*muteBtn);
     }
     switch (kind)
     {
@@ -346,19 +798,37 @@ ModuleCard::ModuleCard(ShotgunProcessor& p, Kind k, std::function<void(int)> hov
     }
 }
 
+void ModuleCard::updateChain()
+{
+    if (eq) eq->setAlpha(eqChip && eqChip->isOn() ? 1.0f : 0.35f);
+    if (drive) drive->setAlpha(driveChip && driveChip->isOn() ? 1.0f : 0.35f);
+    repaint();
+}
+
 void ModuleCard::resized()
 {
     const int w = getWidth();
-    if (sound) sound->setBounds(12, 56, w - 24, 28);
-    if (knobs.isEmpty()) return;
-    knobs[0]->setBounds((w - KnobBox::widthFor(true)) / 2, 112, KnobBox::widthFor(true), KnobBox::heightFor(true));
-    const int n = knobs.size() - 1;
-    for (int j = 0; j < n; ++j)
+    if (soloBtn) soloBtn->setBounds(w - 52, 19, 20, 18);
+    if (muteBtn) muteBtn->setBounds(w - 28, 19, 20, 18);
+    if (sound) sound->setBounds(12, 50, w - 24, 28);
+    if (!knobs.isEmpty())
     {
-        const int bw = KnobBox::widthFor(false);
-        const int x = (int) std::lround((double) w * 0.5 + ((double) j - (double) (n - 1) * 0.5) * (double) bw) - bw / 2;
-        knobs[j + 1]->setBounds(x, 270, bw, KnobBox::heightFor(false));
+        knobs[0]->setBounds((w - KnobBox::widthFor(true)) / 2, 88, KnobBox::widthFor(true), KnobBox::heightFor(true));
+        const int n = knobs.size() - 1;
+        for (int j = 0; j < n; ++j)
+        {
+            const int bw = KnobBox::widthFor(false);
+            const int x = (int) std::lround((double) w * 0.5 + ((double) j - (double) (n - 1) * 0.5) * (double) bw) - bw / 2;
+            knobs[j + 1]->setBounds(x, 228, bw, KnobBox::heightFor(false));
+        }
     }
+    if (eq) eq->setBounds(12, 326, w - 24, 66);
+    if (drive) drive->setBounds((w - KnobBox::widthFor(false)) / 2, 398, KnobBox::widthFor(false), KnobBox::heightFor(false));
+    const int cw = (w - 30) / 2;
+    if (eqChip) eqChip->setBounds(12, 486, cw, 20);
+    if (driveChip) driveChip->setBounds(w - 12 - cw, 486, cw, 20);
+    if (exportBtn) exportBtn->setBounds(12, 524, w - 24, 26);
+    updateChain();
 }
 
 void ModuleCard::paint(juce::Graphics& g)
@@ -375,16 +845,95 @@ void ModuleCard::paint(juce::Graphics& g)
     paintBullet(g, 14.0f, 16.0f, 24.0f, col);
     g.setColour(kText);
     g.setFont(font(14.0f));
-    g.drawText(title, 32, 16, getWidth() - 40, 24, juce::Justification::centredLeft, false);
+    g.drawText(title, 32, 16, getWidth() - 40 - (soloBtn ? 44 : 0), 24, juce::Justification::centredLeft, false);
 
     if (caption.isNotEmpty())
     {
         g.setColour(kDim);
         g.setFont(font(10.0f, false));
-        g.drawText(caption, 6, 58, getWidth() - 12, 24, juce::Justification::centred, false);
+        g.drawText(caption, 6, 52, getWidth() - 12, 24, juce::Justification::centred, false);
     }
 
-    const float cx = w * 0.5f, gy = 300.0f;
+    if (kind <= Tail)
+    {
+        g.setColour(kDim);
+        g.setFont(font(8.5f));
+        g.drawText("EQ", 14, 314, 40, 12, juce::Justification::centredLeft, false);
+    }
+
+    if (kind <= Tail && eqChip && driveChip)
+    {
+        // how it all hangs together: sound -> level knob, and EQ + DRIVE -> WAV
+        const juce::Colour dimLine(50, 53, 60);
+        g.setColour(col.withAlpha(0.55f));
+        g.drawLine(w * 0.5f, 78.0f, w * 0.5f, 90.0f, 1.4f);
+        g.setColour(kDim);
+        g.setFont(font(8.5f));
+        g.drawText("PLUGINS", 12, 470, getWidth() - 24, 14, juce::Justification::centredLeft, false);
+        const float x1 = (float) eqChip->getX() + (float) eqChip->getWidth() * 0.5f;
+        const float x2 = (float) driveChip->getX() + (float) driveChip->getWidth() * 0.5f;
+        const float yTop = (float) eqChip->getBottom(), yBar = 515.0f, yWav = (float) exportBtn->getY();
+        const float xm = w * 0.5f;
+        g.setColour(eqChip->isOn() ? col : dimLine);
+        g.drawLine(x1, yTop, x1, yBar, 1.6f);
+        g.drawLine(x1, yBar, xm, yBar, 1.6f);
+        g.setColour(driveChip->isOn() ? col : dimLine);
+        g.drawLine(x2, yTop, x2, yBar, 1.6f);
+        g.drawLine(xm, yBar, x2, yBar, 1.6f);
+        g.setColour(eqChip->isOn() || driveChip->isOn() ? col : dimLine);
+        g.drawLine(xm, yBar, xm, yWav - 3.0f, 1.6f);
+        juce::Path arrow;
+        arrow.addTriangle(xm - 4.0f, yWav - 5.0f, xm + 4.0f, yWav - 5.0f, xm, yWav);
+        g.fillPath(arrow);
+    }
+
+    // graphics of the cards that have no EQ: what the knob does to the sound
+    if (kind == Distance || kind == Glue)
+    {
+        const double v = knobs.isEmpty() ? 0.0 : knobs[0]->value();
+        const juce::Rectangle<float> box(12.0f, 326.0f, w - 24.0f, 66.0f);
+        g.setColour(juce::Colour(11, 12, 14));
+        g.fillRoundedRectangle(box, 6.0f);
+        g.setColour(juce::Colour(40, 43, 49));
+        g.drawRoundedRectangle(box.reduced(0.5f), 6.0f, 1.0f);
+        g.setColour(kDim);
+        g.setFont(font(8.5f));
+        g.drawText(kind == Distance ? "AIR TAKES THE HIGHS" : "GLUE CURVE", 14, 314, 130, 12, juce::Justification::centredLeft, false);
+        juce::Path curve;
+        const int steps = 60;
+        for (int i = 0; i <= steps; ++i)
+        {
+            const float t = (float) i / (float) steps;
+            float y; // 0 = top, 1 = bottom of the box
+            if (kind == Distance)
+            {
+                const float hz = 20.0f * std::pow(1000.0f, t);
+                const float meters = 0.01f * std::pow(500000.0f, (float) v);
+                const float fc = std::min(20000.0f / std::pow(1.0f + meters / 30.0f, 0.55f), 20000.0f);
+                const float db = -20.0f * std::log10(1.0f + (hz / fc) * (hz / fc)) ; // two soft stages
+                y = 0.18f + 0.78f * juce::jlimit(0.0f, 1.0f, -db / 36.0f);
+            }
+            else
+            {
+                const float in = -48.0f + 48.0f * t;
+                const float thr = -3.0f - (float) v * 21.0f, ratio = 2.0f + (float) v * 4.0f;
+                float out = in <= thr ? in : thr + (in - thr) / ratio;
+                out += (float) v * 21.0f * (1.0f - 1.0f / ratio) * 0.3f;
+                y = 1.0f - juce::jlimit(0.0f, 1.0f, (out + 48.0f) / 48.0f);
+            }
+            const float px = box.getX() + 6.0f + (box.getWidth() - 12.0f) * t, py = box.getY() + 6.0f + (box.getHeight() - 12.0f) * y;
+            if (i == 0) curve.startNewSubPath(px, py); else curve.lineTo(px, py);
+        }
+        if (kind == Glue)
+        {
+            g.setColour(juce::Colour(52, 55, 62)); // straight line = nothing happens
+            g.drawLine(box.getX() + 6.0f, box.getBottom() - 6.0f, box.getRight() - 6.0f, box.getY() + 6.0f, 1.0f);
+        }
+        g.setColour(col);
+        g.strokePath(curve, juce::PathStrokeType(2.0f));
+    }
+
+    const float cx = w * 0.5f, gy = 232.0f;
     const double v = knobs.isEmpty() ? 0.0 : knobs[0]->value();
     if (kind == Punch)
     {
@@ -436,8 +985,8 @@ void ModuleCard::paint(juce::Graphics& g)
 }
 
 // =====================================================================================
-ShotgunEditor::ShotgunEditor(ShotgunProcessor& p)
-    : juce::AudioProcessorEditor(&p), proc(p), screen(p)
+MainPanel::MainPanel(ShotgunProcessor& p)
+    : proc(p), screen(p)
 {
     setLookAndFeel(&look);
 
@@ -462,21 +1011,70 @@ ShotgunEditor::ShotgunEditor(ShotgunProcessor& p)
     mixSlider.onValueChange = [this] { setHint(pMix); };
 
     setHint(-1);
-    setResizable(false, false);
-    setSize(1100, 700); // last, so resized() lays out every child
+    setSize(kBaseW, kBaseH); // last, so resized() lays out every child
     resized();
     startTimerHz(30);
 }
 
-ShotgunEditor::~ShotgunEditor()
+MainPanel::~MainPanel()
 {
     stopTimer();
     setLookAndFeel(nullptr);
 }
 
-void ShotgunEditor::setHint(int idx)
+void MainPanel::setHint(int idx)
 {
-    if (idx < 0 || idx >= NumParams)
+    const juce::Colour layerCol[sgi::NumLayers] = { kPunch, kKick, kCrack, kBody, kTail };
+    if (idx >= 100 && idx < 100 + sgi::NumLayers)
+    {
+        const int ly = idx - 100;
+        hintTitle = juce::String(layerName(ly)) + "  \xc2\xb7  SOUND";
+        hintText = ly == sgi::LTail ? "Click to choose the place (field, forest, street, hangar...) or your own tail. Arrows: a new version of that place."
+                                    : "Click to choose your own sounds. Arrows: a new synth variant every time.";
+        hintColour = layerCol[ly];
+    }
+    else if (idx >= 200 && idx < 200 + sgi::NumLayers)
+    {
+        const int ly = idx - 200;
+        hintTitle = juce::String(layerName(ly)) + "  \xc2\xb7  EQ";
+        hintText = "Drag the dots. Left dot cuts the lows, right dot cuts the highs, middle dot boosts or cuts around its place.";
+        hintColour = layerCol[ly];
+    }
+    else if (idx >= 300 && idx < 300 + 2 * sgi::NumLayers)
+    {
+        const int ly = (idx - 300) / 2;
+        const bool solo = ((idx - 300) % 2) == 0;
+        hintTitle = juce::String(layerName(ly)) + (solo ? "  \xc2\xb7  SOLO" : "  \xc2\xb7  MUTE");
+        hintText = solo ? "Listen to this layer alone (the original shot is silent too)." : "Switch this layer off.";
+        hintColour = layerCol[ly];
+    }
+    else if (idx >= 400 && idx < 800)
+    {
+        const int ly = idx % 100;
+        hintTitle = juce::String(layerName(ly)) + "  \xc2\xb7  SAVE AS WAV";
+        hintColour = layerCol[ly];
+        if (idx < 500) hintText = "Click: save as WAV where you choose. Drag onto a track of your project. Right-click: choose the export folder.";
+        else if (idx < 600) hintText = "Nothing to save: turn the main knob of this layer up first.";
+        else if (idx < 700) hintText = "Done. The file is in your export folder (right-click the button to change it).";
+        else hintText = "Export folder set. Click and drag now save there.";
+    }
+    else if (idx >= 900 && idx < 900 + 2 * sgi::NumLayers)
+    {
+        const int ly = (idx - 900) / 2;
+        const bool isEq = ((idx - 900) % 2) == 0;
+        hintTitle = juce::String(layerName(ly)) + (isEq ? "  \xc2\xb7  EQ ON / OFF" : "  \xc2\xb7  DRIVE ON / OFF");
+        hintColour = layerCol[ly];
+        hintText = isEq ? "OFF takes the EQ out of the sound, also in the WAV file you drag out. The lines show what goes into the WAV."
+                        : "OFF takes the DRIVE out of the sound, also in the WAV file you drag out. The lines show what goes into the WAV.";
+    }
+    else if (idx >= pFxBase && idx < NumParams)
+    {
+        const int ly = (idx - pFxBase) / NumFx;
+        hintTitle = juce::String(layerName(ly)) + "  \xc2\xb7  DRIVE";
+        hintText = "Adds thickness and warmth to this layer. Turn right for a heavier, dirtier sound.";
+        hintColour = layerCol[ly];
+    }
+    else if (idx < 0 || idx >= NumParams)
     {
         hintTitle = "TIP";
         hintText = "Hover over a knob to see what it does.  Double-click a knob to reset it.";
@@ -488,19 +1086,19 @@ void ShotgunEditor::setHint(int idx)
         hintText = kHintText[idx];
         hintColour = hintColourFor(idx);
     }
-    repaint(24, 650, 1052, 32);
+    repaint(24, 766, 1052, 34);
 }
 
-void ShotgunEditor::resized()
+void MainPanel::resized()
 {
-    screen.setBounds(24, 92, 1052, 158);
+    screen.setBounds(24, 92, 1052, 104);
     const float pw = (1052.0f - 60.0f) / 7.0f;
     for (int i = 0; i < cards.size(); ++i)
-        cards[i]->setBounds(24 + (int) std::lround((double) i * (pw + 10.0)), 266, (int) pw, 374);
+        cards[i]->setBounds(24 + (int) std::lround((double) i * (pw + 10.0)), 208, (int) pw, 552);
     mixSlider.setBounds(900, 30, 36, 36);
 }
 
-void ShotgunEditor::timerCallback()
+void MainPanel::timerCallback()
 {
     inLevel = juce::jmax(proc.inPeak.load(), inLevel * 0.86f);
     outLevel = juce::jmax(proc.outPeak.load(), outLevel * 0.86f);
@@ -511,13 +1109,13 @@ void ShotgunEditor::timerCallback()
     repaint(960, 26, 120, 20);
 }
 
-void ShotgunEditor::paint(juce::Graphics& g)
+void MainPanel::paint(juce::Graphics& g)
 {
     g.fillAll(kBg);
     g.setColour(kPanel);
-    g.fillRoundedRectangle(8.0f, 8.0f, 1084.0f, 684.0f, 14.0f);
+    g.fillRoundedRectangle(8.0f, 8.0f, 1084.0f, 792.0f, 14.0f);
     g.setColour(kLine);
-    g.drawRoundedRectangle(8.5f, 8.5f, 1083.0f, 683.0f, 14.0f, 1.0f);
+    g.drawRoundedRectangle(8.5f, 8.5f, 1083.0f, 791.0f, 14.0f, 1.0f);
 
     // reticle
     const float rx = 48.0f, ry = 46.0f;
@@ -566,10 +1164,10 @@ void ShotgunEditor::paint(juce::Graphics& g)
     const int ms = (int) std::lround((double) proc.getLatencySamples() * 1000.0 / sr);
     g.setFont(font(10.0f));
     g.drawText("LATENCY  " + juce::String(ms) + " ms", 940, 28, 136, 14, juce::Justification::centredRight, false);
-    g.drawText("BUILD 2", 940, 44, 136, 14, juce::Justification::centredRight, false);
+    g.drawText("BUILD 10", 940, 44, 136, 14, juce::Justification::centredRight, false);
 
     // hint bar
-    const juce::Rectangle<float> hb(24.0f, 652.0f, 1052.0f, 28.0f);
+    const juce::Rectangle<float> hb(24.0f, 768.0f, 1052.0f, 28.0f);
     g.setColour(juce::Colour(11, 12, 14));
     g.fillRoundedRectangle(hb, 6.0f);
     g.setColour(kLine);
@@ -578,5 +1176,22 @@ void ShotgunEditor::paint(juce::Graphics& g)
     hs.append(hintTitle + "     ", font(11.0f), hintColour);
     hs.append(hintText, font(11.0f, false), kDim);
     hs.setJustification(juce::Justification::centredLeft);
-    hs.draw(g, juce::Rectangle<float>(38.0f, 652.0f, 1020.0f, 28.0f));
+    hs.draw(g, juce::Rectangle<float>(38.0f, 768.0f, 1020.0f, 28.0f));
+}
+
+// =====================================================================================
+ShotgunEditor::ShotgunEditor(ShotgunProcessor& p)
+    : juce::AudioProcessorEditor(&p), panel(p)
+{
+    addAndMakeVisible(panel);
+    setResizable(true, true);
+    setResizeLimits(kBaseW * 6 / 10, kBaseH * 6 / 10, kBaseW * 3 / 2, kBaseH * 3 / 2);
+    getConstrainer()->setFixedAspectRatio((double) kBaseW / (double) kBaseH);
+    setSize(kBaseW * 80 / 100, kBaseH * 80 / 100);
+}
+
+void ShotgunEditor::resized()
+{
+    panel.setBounds(0, 0, kBaseW, kBaseH);
+    panel.setTransform(juce::AffineTransform::scale((float) getWidth() / (float) kBaseW));
 }

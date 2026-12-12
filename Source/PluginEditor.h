@@ -59,9 +59,10 @@ class SoundBox : public juce::Component
 public:
     SoundBox(ShotgunProcessor& p, int layerIndex, juce::Colour c) : proc(p), layer(layerIndex), col(c) {}
     void paint(juce::Graphics&) override;
-    void mouseDown(const juce::MouseEvent&) override { showMenu(); }
-    void mouseEnter(const juce::MouseEvent&) override { hover = true; repaint(); }
-    void mouseExit(const juce::MouseEvent&) override { hover = false; repaint(); }
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { hover = true; repaint(); if (onHover) onHover(100 + layer); }
+    void mouseExit(const juce::MouseEvent&) override { hover = false; repaint(); if (onHover) onHover(-1); }
+    std::function<void(int)> onHover;
 
 private:
     void showMenu();
@@ -87,6 +88,107 @@ private:
     int lastCount = 0, framesLeft = 0;
 };
 
+// Small graph with three dots: low cut, one bell, high cut. Drag the dots.
+class EqBox : public juce::Component, private juce::Timer
+{
+public:
+    EqBox(juce::AudioProcessorValueTreeState& a, int layerIndex, juce::Colour c);
+    ~EqBox() override { stopTimer(); }
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseDoubleClick(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { if (onHover) onHover(200 + layer); }
+    void mouseExit(const juce::MouseEvent&) override { if (onHover) onHover(-1); }
+    std::function<void(int)> onHover;
+
+private:
+    float get(int field) const;
+    void set(int field, float v);
+    float xOfHz(float hz) const;
+    float hzOfX(float x) const;
+    float yOfDb(float db) const;
+    float dbOfY(float y) const;
+    float curveDb(float hz) const;
+    int nearestHandle(float x, float y) const; // 0 low cut, 1 bell, 2 high cut, -1 none
+    void timerCallback() override;
+
+    juce::AudioProcessorValueTreeState& apvts;
+    int layer;
+    juce::Colour col;
+    int dragging = -1;
+    float lastSum = -1.0f;
+};
+
+// S (solo) and M (mute) button of a layer.
+class LayerButton : public juce::Component, private juce::Timer
+{
+public:
+    LayerButton(juce::AudioProcessorValueTreeState& a, int layerIndex, bool isSolo);
+    ~LayerButton() override { stopTimer(); }
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { hover = true; repaint(); if (onHover) onHover(300 + layer * 2 + (solo ? 0 : 1)); }
+    void mouseExit(const juce::MouseEvent&) override { hover = false; repaint(); if (onHover) onHover(-1); }
+    std::function<void(int)> onHover;
+
+private:
+    bool isOn() const;
+    void timerCallback() override { repaint(); }
+    juce::AudioProcessorValueTreeState& apvts;
+    int layer;
+    bool solo, hover = false;
+};
+
+// Save this layer as a WAV file: click = choose where, drag = drop it onto a track of the project.
+class ExportButton : public juce::Component, private juce::Timer
+{
+public:
+    ExportButton(ShotgunProcessor& p, int layerIndex, juce::Colour c) : proc(p), layer(layerIndex), col(c) {}
+    ~ExportButton() override { stopTimer(); }
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override { dragStarted = false; }
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { hover = true; repaint(); if (onHover) onHover(400 + layer); }
+    void mouseExit(const juce::MouseEvent&) override { hover = false; repaint(); if (onHover) onHover(-1); }
+    std::function<void(int)> onHover;
+
+private:
+    void timerCallback() override { flash = false; stopTimer(); repaint(); }
+    void done(bool ok);
+    ShotgunProcessor& proc;
+    int layer;
+    juce::Colour col;
+    bool hover = false, dragStarted = false, flash = false;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+// ON / OFF switch of one "plugin" (EQ or DRIVE) of a layer. When it is off the plugin is out of the chain,
+// for the sound you hear and for the WAV file.
+class ChipToggle : public juce::Component, private juce::Timer
+{
+public:
+    ChipToggle(juce::AudioProcessorValueTreeState& a, int layerIndex, int fieldIndex, const char* name, juce::Colour c);
+    ~ChipToggle() override { stopTimer(); }
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { hover = true; repaint(); if (onHover) onHover(900 + layer * 2 + (field == fEqOn ? 0 : 1)); }
+    void mouseExit(const juce::MouseEvent&) override { hover = false; repaint(); if (onHover) onHover(-1); }
+    bool isOn() const;
+    std::function<void(int)> onHover;
+    std::function<void()> onChange;
+
+private:
+    void timerCallback() override;
+    juce::AudioProcessorValueTreeState& apvts;
+    int layer, field;
+    juce::String text;
+    juce::Colour col;
+    bool hover = false, lastState = true;
+};
+
 // One module: title, sound window, knobs, small picture.
 class ModuleCard : public juce::Component
 {
@@ -104,13 +206,22 @@ private:
     std::function<float()> getGr;
     std::unique_ptr<SoundBox> sound;
     juce::OwnedArray<KnobBox> knobs; // first one is the big one
+    std::unique_ptr<KnobBox> drive;
+    std::unique_ptr<EqBox> eq;
+    std::unique_ptr<ExportButton> exportBtn;
+    std::unique_ptr<ChipToggle> eqChip, driveChip;
+    void updateChain();
+    std::unique_ptr<LayerButton> soloBtn, muteBtn;
 };
 
-class ShotgunEditor : public juce::AudioProcessorEditor, private juce::Timer
+// The whole plugin picture, laid out at a fixed size (kBaseW x kBaseH); the editor scales it.
+constexpr int kBaseW = 1100, kBaseH = 808;
+
+class MainPanel : public juce::Component, private juce::Timer
 {
 public:
-    explicit ShotgunEditor(ShotgunProcessor&);
-    ~ShotgunEditor() override;
+    explicit MainPanel(ShotgunProcessor&);
+    ~MainPanel() override;
     void paint(juce::Graphics&) override;
     void resized() override;
 
@@ -128,5 +239,16 @@ private:
     juce::String hintTitle, hintText;
     juce::Colour hintColour;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ShotgunEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainPanel)
+};
+
+// What the host sees: the same picture, can be made smaller or bigger.
+class ShotgunEditor : public juce::AudioProcessorEditor
+{
+public:
+    explicit ShotgunEditor(ShotgunProcessor&);
+    void resized() override;
+
+private:
+    MainPanel panel;
 };

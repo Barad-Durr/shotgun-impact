@@ -5,6 +5,7 @@ namespace
 {
 juce::String dirKey(int layer) { return "dir" + juce::String(layer); }
 juce::String fileKey(int layer) { return "file" + juce::String(layer); }
+juce::String varKey(int layer) { return "var" + juce::String(layer); }
 bool isSoundFile(const juce::File& f)
 {
     const auto e = f.getFileExtension().toLowerCase();
@@ -52,6 +53,39 @@ void ShotgunProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 }
 
 // -------------------------------------------------------------------------------------
+void ShotgunProcessor::fillParams(sgi::Params& p) const
+{
+    p.punch = raw[pPunch]->load();
+    p.kick = raw[pKick]->load();
+    p.kickTune = raw[pKickTune]->load();
+    p.crack = raw[pCrack]->load();
+    p.crackBright = raw[pCrackBright]->load();
+    p.crackWidth = raw[pCrackWidth]->load();
+    p.body = raw[pBody]->load();
+    p.bodyWidth = raw[pBodyWidth]->load();
+    p.tail = raw[pTail]->load();
+    p.tailSize = raw[pTailSize]->load();
+    p.tailWidth = raw[pTailWidth]->load();
+    p.distance = raw[pDistance]->load();
+    p.glue = raw[pGlue]->load();
+    p.mix = raw[pMix]->load();
+    for (int ly = 0; ly < sgi::NumLayers; ++ly)
+    {
+        p.var[ly] = variant[(size_t) ly].load();
+        auto& f = p.fx[ly];
+        f.low = raw[(size_t) fxIndex(ly, fLow)]->load();
+        f.high = raw[(size_t) fxIndex(ly, fHigh)]->load();
+        f.freq = raw[(size_t) fxIndex(ly, fFreq)]->load();
+        f.gain = raw[(size_t) fxIndex(ly, fGain)]->load();
+        f.drive = raw[(size_t) fxIndex(ly, fDrive)]->load();
+        f.solo = raw[(size_t) fxIndex(ly, fSolo)]->load() > 0.5f;
+        f.mute = raw[(size_t) fxIndex(ly, fMute)]->load() > 0.5f;
+        f.eqOn = raw[(size_t) fxIndex(ly, fEqOn)]->load() > 0.5f;
+        f.driveOn = raw[(size_t) fxIndex(ly, fDriveOn)]->load() > 0.5f;
+    }
+    p.tailEnv = tailEnv.load();
+}
+
 void ShotgunProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -73,20 +107,7 @@ void ShotgunProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
     }
 
     sgi::Params p;
-    p.punch = raw[pPunch]->load();
-    p.kick = raw[pKick]->load();
-    p.kickTune = raw[pKickTune]->load();
-    p.crack = raw[pCrack]->load();
-    p.crackBright = raw[pCrackBright]->load();
-    p.crackWidth = raw[pCrackWidth]->load();
-    p.body = raw[pBody]->load();
-    p.bodyWidth = raw[pBodyWidth]->load();
-    p.tail = raw[pTail]->load();
-    p.tailSize = raw[pTailSize]->load();
-    p.tailWidth = raw[pTailWidth]->load();
-    p.distance = raw[pDistance]->load();
-    p.glue = raw[pGlue]->load();
-    p.mix = raw[pMix]->load();
+    fillParams(p);
 
     float inP = 0.0f, outP = 0.0f;
     float* left = buffer.getWritePointer(0);
@@ -155,6 +176,27 @@ void ShotgunProcessor::stepSound(int layer, int direction)
     if (idx < 0) idx = direction > 0 ? -1 : 0;
     idx = (idx + direction + names.size()) % names.size();
     selectSound(layer, names[idx]);
+}
+
+void ShotgunProcessor::stepVariant(int layer, int direction)
+{
+    const int v = std::max(0, std::min(99999, variant[(size_t) layer].load() + direction));
+    variant[(size_t) layer].store(v);
+    apvts.state.setProperty(varKey(layer), juce::String(v), nullptr);
+}
+
+void ShotgunProcessor::setTailEnv(int env)
+{
+    const int e = std::max(0, std::min(sgi::kNumEnv - 1, env));
+    tailEnv.store(e);
+    apvts.state.setProperty("env", juce::String(e), nullptr);
+}
+
+void ShotgunProcessor::readChoicesFromState()
+{
+    for (int ly = 0; ly < sgi::NumLayers; ++ly)
+        variant[(size_t) ly].store(std::max(0, std::min(99999, apvts.state.getProperty(varKey(ly)).toString().getIntValue())));
+    tailEnv.store(std::max(0, std::min(sgi::kNumEnv - 1, apvts.state.getProperty("env").toString().getIntValue())));
 }
 
 void ShotgunProcessor::loadSampleFor(int layer)
@@ -241,6 +283,7 @@ void ShotgunProcessor::setStateInformation(const void* data, int sizeInBytes)
         if (xml->hasTagName(apvts.state.getType()))
         {
             apvts.replaceState(juce::ValueTree::fromXml(*xml));
+            readChoicesFromState();
             reloadAllSamples();
         }
 }
@@ -248,4 +291,51 @@ void ShotgunProcessor::setStateInformation(const void* data, int sizeInBytes)
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new ShotgunProcessor();
+}
+
+// -------------------------------------------------------------------------------------
+juce::File ShotgunProcessor::getExportFolder() const
+{
+    const juce::File chosen(apvts.state.getProperty("exportDir").toString());
+    if (chosen.getFullPathName().isNotEmpty() && chosen.isDirectory())
+        return chosen;
+    return juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile("Shotgun Impact Exports");
+}
+
+void ShotgunProcessor::setExportFolder(const juce::File& folder)
+{
+    if (folder.isDirectory())
+        apvts.state.setProperty("exportDir", folder.getFullPathName(), nullptr);
+}
+
+juce::File ShotgunProcessor::defaultExportFile(int layer) const
+{
+    juce::File dir = getExportFolder();
+    dir.createDirectory();
+    const juce::String own = getSoundName(layer);
+    juce::String what = own.isEmpty() ? juce::String("synth") + juce::String(getVariant(layer) + 1) : own;
+    what = what.removeCharacters("\\/:*?\"<>|");
+    if (own.isNotEmpty()) what = juce::File(what).getFileNameWithoutExtension();
+    const juce::String base = juce::String("ShotgunImpact_") + layerName(layer) + "_" + what;
+    juce::File f = dir.getChildFile(base + ".wav");
+    for (int i = 2; f.exists() && i < 1000; ++i)
+        f = dir.getChildFile(base + "_" + juce::String(i) + ".wav");
+    return f;
+}
+
+bool ShotgunProcessor::exportLayerTo(int layer, const juce::File& target)
+{
+    sgi::Params p;
+    fillParams(p);
+    std::shared_ptr<const sgi::Sample> samples[sgi::NumLayers];
+    {
+        const juce::SpinLock::ScopedLockType lock(sampleLock);
+        for (int ly = 0; ly < sgi::NumLayers; ++ly) samples[ly] = pendingSample[(size_t) ly];
+    }
+    std::vector<float> l, r;
+    const double rate = hostRate > 8000.0 ? hostRate : 48000.0;
+    if (!sgi::renderLayer(p, layer, samples, rate, l, r))
+        return false;
+    target.getParentDirectory().createDirectory();
+    return sgi::writeWav24(target.getFullPathName().toStdString(), l, r, (int) std::lround(rate));
 }
