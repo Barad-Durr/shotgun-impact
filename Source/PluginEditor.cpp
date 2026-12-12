@@ -5,15 +5,15 @@ using namespace ui;
 namespace
 {
 const char* kHintTitle[pFxBase] = {
-    "PUNCH", "KICK", "KICK  \xc2\xb7  TUNE", "CRACK", "CRACK  \xc2\xb7  BRIGHT", "CRACK  \xc2\xb7  WIDTH",
+    "PUNCH", "KICK", "KICK  \xc2\xb7  TUNE", "MECHANISM", "MECHANISM  \xc2\xb7  BRIGHT", "MECHANISM  \xc2\xb7  WIDTH",
     "BODY", "BODY  \xc2\xb7  WIDTH", "TAIL", "TAIL  \xc2\xb7  SIZE", "TAIL  \xc2\xb7  WIDTH", "DISTANCE", "GLUE", "MIX"
 };
 const char* kHintText[pFxBase] = {
     "Makes the hit of your shot harder and sharper.",
     "Adds a deep low boom under the shot. Turn right for more.",
     "Lower = deeper, slower thump.  Higher = tighter, punchier.",
-    "Adds a sharp high crack right at the start of the shot.",
-    "Left = darker crack.  Right = brighter, sharper crack.",
+    "The clicks and clacks of the weapon's moving parts. Pick the weapon type in the sound box.",
+    "Left = duller, softer metal.  Right = brighter, sharper clicks.",
     "Left = narrow (mono).  Middle = natural.  Right = extra wide.",
     "Adds meat in the middle, so thin shots sound fuller.",
     "Left = narrow (mono).  Middle = natural.  Right = extra wide.",
@@ -172,6 +172,7 @@ void SoundBox::paint(juce::Graphics& g)
     const juce::String name = proc.getSoundName(layer);
     const bool synth = name.isEmpty();
     const juce::String synthName = layer == sgi::LTail ? juce::String("SYNTH ") + sgi::envName(proc.getTailEnv())
+                                 : layer == sgi::LCrack ? juce::String(sgi::mechModeName(proc.getMechMode())) + juce::String(" \xc2\xb7 ") + sgi::mechPartName(proc.getMechMode(), proc.getMechPart())
                                                         : juce::String("SYNTH ") + layerName(layer);
     const int w = getWidth(), h = getHeight();
 
@@ -227,6 +228,18 @@ void SoundBox::showMenu()
         for (int e = 0; e < sgi::kNumEnv; ++e)
             m.addItem(10 + e, juce::String::fromUTF8(kEnvLong[e]), true, current.isEmpty() && proc.getTailEnv() == e);
     }
+    else if (layer == sgi::LCrack)
+    {
+        // first the weapon, then the part of it: a sub menu for every weapon
+        for (int k = 0; k < sgi::mechModeCount(); ++k)
+        {
+            juce::PopupMenu sub;
+            for (int pt = 0; pt < sgi::mechPartCount(k); ++pt)
+                sub.addItem(100000 + k * 100 + pt, sgi::mechPartName(k, pt), true,
+                            current.isEmpty() && proc.getMechMode() == k && proc.getMechPart() == pt);
+            m.addSubMenu(sgi::mechModeName(k), sub, true);
+        }
+    }
     else
         m.addItem(1, juce::String("SYNTH ") + layerName(layer), true, current.isEmpty());
     m.addSeparator();
@@ -247,6 +260,12 @@ void SoundBox::showMenu()
                         else if (result >= 10 && result < 10 + sgi::kNumEnv)
                         {
                             safe->proc.setTailEnv(result - 10);
+                            safe->proc.selectSound(safe->layer, juce::String());
+                        }
+                        else if (result >= 100000)
+                        {
+                            safe->proc.setMechMode((result - 100000) / 100);
+                            safe->proc.setMechPart((result - 100000) % 100);
                             safe->proc.selectSound(safe->layer, juce::String());
                         }
                         else if (result == 9000) safe->chooseFolder();
@@ -302,7 +321,7 @@ void ShotScreen::paint(juce::Graphics& g)
     g.drawText("YOUR SHOT + ADDED LAYERS", 14, 8, 300, 14, juce::Justification::centredLeft, false);
 
     // legend
-    const char* nm[5] = { "PUNCH", "KICK", "CRACK", "BODY", "TAIL" };
+    const char* nm[5] = { "PUNCH", "KICK", "MECH", "BODY", "TAIL" };
     const juce::Colour lc[5] = { kPunch, kKick, kCrack, kBody, kTail };
     float lx = (float) getWidth() - 5.0f * 70.0f - 10.0f;
     for (int k = 0; k < 5; ++k)
@@ -763,7 +782,7 @@ ModuleCard::ModuleCard(ShotgunProcessor& p, Kind k, std::function<void(int)> hov
     {
         case Punch: col = kPunch; title = "PUNCH"; break;
         case Kick: col = kKick; title = "KICK"; break;
-        case Crack: col = kCrack; title = "CRACK"; break;
+        case Crack: col = kCrack; title = "MECHANISM"; break;
         case Body: col = kBody; title = "BODY"; break;
         case Tail: col = kTail; title = "TAIL"; break;
         case Distance: col = kDist; title = "DISTANCE"; caption = "Moves the shot away"; break;
@@ -816,7 +835,7 @@ ModuleCard::ModuleCard(ShotgunProcessor& p, Kind k, std::function<void(int)> hov
     {
         case Punch: add(pPunch, "PUNCH", true); break;
         case Kick: add(pKick, "KICK", true); add(pKickTune, "TUNE", false); break;
-        case Crack: add(pCrack, "CRACK", true); add(pCrackBright, "BRIGHT", false); add(pCrackWidth, "WIDTH", false); break;
+        case Crack: add(pCrack, "MECHANISM", true); add(pCrackBright, "BRIGHT", false); add(pCrackWidth, "WIDTH", false); break;
         case Body: add(pBody, "BODY", true); add(pBodyWidth, "WIDTH", false); break;
         case Tail: add(pTail, "TAIL", true); add(pTailSize, "SIZE", false); add(pTailWidth, "WIDTH", false); break;
         case Distance: add(pDistance, "DISTANCE", true); break;
@@ -1013,148 +1032,243 @@ void ModuleCard::paint(juce::Graphics& g)
 }
 
 // =====================================================================================
-namespace
+void HeaderButton::paint(juce::Graphics& g)
 {
-struct SetChoice { const char* label; int what; };
-const SetChoice kSetChoices[] = {
-    { "FULL SHOT", sgi::kSetFull },
-    { "PUNCH", sgi::kSetOne + sgi::LPunch }, { "KICK", sgi::kSetOne + sgi::LKick }, { "CRACK", sgi::kSetOne + sgi::LCrack },
-    { "BODY", sgi::kSetOne + sgi::LBody }, { "TAIL", sgi::kSetOne + sgi::LTail },
-    { "ALL LAYERS", sgi::kSetLayers }, { "FULL SHOT + ALL LAYERS", sgi::kSetBoth } };
-constexpr int kNumSetChoices = (int) (sizeof(kSetChoices) / sizeof(kSetChoices[0]));
+    const auto b = getLocalBounds().toFloat().reduced(0.5f);
+    g.setColour(active ? kAccent : juce::Colour(11, 12, 14));
+    g.fillRoundedRectangle(b, 7.0f);
+    g.setColour(hover || active ? kAccent : juce::Colour(58, 62, 70));
+    g.drawRoundedRectangle(b, 7.0f, hover ? 1.4f : 1.0f);
+    // arrow into a tray
+    const float cx = 20.0f, cy = (float) getHeight() * 0.5f;
+    const juce::Colour ink = active ? juce::Colour(14, 15, 17) : (hover ? kAccent : kText);
+    g.setColour(ink);
+    g.drawLine(cx, cy - 8.0f, cx, cy + 2.0f, 2.0f);
+    juce::Path tri;
+    tri.addTriangle(cx - 5.0f, cy - 1.0f, cx + 5.0f, cy - 1.0f, cx, cy + 5.0f);
+    g.fillPath(tri);
+    g.drawLine(cx - 7.0f, cy + 9.0f, cx + 7.0f, cy + 9.0f, 2.0f);
+    g.setFont(font(12.0f));
+    g.drawText(text, 36, 0, getWidth() - 40, getHeight(), juce::Justification::centredLeft, false);
 }
 
-ExportSetPanel::ExportSetPanel(ShotgunProcessor& p) : proc(p)
+// =====================================================================================
+namespace
+{
+constexpr int kPageW = 560, kPageH = 360;
+// zones of the export page
+enum { zClose = 0, zChip0 = 1, zMinus = 8, zPlus = 9, zVar = 10, zFolder = 11, zGo = 12 };
+const char* kChipName[6] = { "SHOT", "PUNCH", "KICK", "MECHANISM", "BODY", "TAIL" };
+juce::Colour chipColour(int i) { const juce::Colour c[6] = { kAccent, kPunch, kKick, kCrack, kBody, kTail }; return c[i]; }
+int chipBit(int i) { return i == 0 ? sgi::kSetShotBit : sgi::kSetLayerBit(i - 1); }
+}
+
+ExportSetPage::ExportSetPage(ShotgunProcessor& p) : proc(p)
 {
     auto& st = proc.apvts.state;
+    mask = juce::jlimit(1, 63, (int) st.getProperty("setMask", 1));
     count = juce::jlimit(1, 10, (int) st.getProperty("setCount", 5));
-    whatIdx = juce::jlimit(0, kNumSetChoices - 1, (int) st.getProperty("setWhatIdx", 0));
     variation = juce::jlimit(0.0f, 1.0f, (float) (double) st.getProperty("setVar", 0.4));
     startTimerHz(10);
 }
 
-int ExportSetPanel::zoneAt(juce::Point<int> pt) const
+juce::Rectangle<int> ExportSetPage::rectOf(int z) const
 {
-    if (juce::Rectangle<int>(0, 0, getWidth(), 24).contains(pt)) return 0;
-    if (juce::Rectangle<int>(0, 28, 52, 16).contains(pt)) return 1;
-    if (juce::Rectangle<int>(56, 28, getWidth() - 56, 16).contains(pt)) return 2;
-    if (juce::Rectangle<int>(0, 48, getWidth(), 14).contains(pt)) return 3;
+    if (z == zClose) return { kPageW - 44, 12, 32, 28 };
+    if (z >= zChip0 && z < zChip0 + 6) return { 20 + (z - zChip0) * 88, 112, 82, 36 };
+    if (z == zMinus) return { 200, 170, 46, 46 };
+    if (z == zPlus) return { 320, 170, 46, 46 };
+    if (z == zVar) return { 200, 232, 340, 22 };
+    if (z == zFolder) return { 444, 276, 96, 26 };
+    if (z == zGo) return { 20, 314, kPageW - 40, 36 };
+    return {};
+}
+
+int ExportSetPage::zoneAt(juce::Point<int> pt) const
+{
+    for (int z = 0; z <= zGo; ++z)
+        if (z == zVar ? rectOf(z).expanded(0, 8).contains(pt) : rectOf(z).contains(pt)) return z;
     return -1;
 }
 
-void ExportSetPanel::timerCallback()
+int ExportSetPage::filesWanted() const
 {
-    const int s = proc.getSetState();
-    if (s == 1) { repaint(); }
-    else if (s != shownState) { shownState = s; doneAt = juce::Time::getMillisecondCounter(); repaint(); }
-    else if ((s == 2 || s == 3) && juce::Time::getMillisecondCounter() - doneAt > 9000) { shownState = 0; repaint(); }
-    if (s == 1) shownState = 1;
+    int n = 0;
+    for (int i = 0; i < 6; ++i) if (mask & chipBit(i)) ++n;
+    return n * count;
 }
 
-void ExportSetPanel::paint(juce::Graphics& g)
+void ExportSetPage::timerCallback() { if (isVisible()) repaint(); }
+
+void ExportSetPage::paint(juce::Graphics& g)
 {
-    const int w = getWidth();
-    const int st = proc.getSetState();
-    const bool working = st == 1;
-    const bool fresh = shownState != 0 && (st == 2 || st == 3);
+    const auto all = getLocalBounds().toFloat();
+    g.setColour(juce::Colour(8, 9, 10));
+    g.fillRoundedRectangle(all, 12.0f);
+    g.setColour(kAccent);
+    g.drawRoundedRectangle(all.reduced(0.5f), 12.0f, 1.5f);
+
+    g.setColour(kAccent);
+    g.setFont(font(18.0f));
+    g.drawText("EXPORT SET", 20, 14, 300, 24, juce::Justification::centredLeft, false);
+    g.setColour(kDim);
+    g.setFont(font(10.0f, false));
+    g.drawText("The same sound, several times, each copy a little different.", 20, 40, 480, 14, juce::Justification::centredLeft, false);
+    g.drawText("Put the files into a random container in FMOD so that no two shots sound the same.", 20, 54, 500, 14, juce::Justification::centredLeft, false);
+
+    // close
+    {
+        const auto r = rectOf(zClose).toFloat();
+        g.setColour(zone == zClose ? kAccent : kDim);
+        g.drawLine(r.getCentreX() - 6, r.getCentreY() - 6, r.getCentreX() + 6, r.getCentreY() + 6, 2.0f);
+        g.drawLine(r.getCentreX() + 6, r.getCentreY() - 6, r.getCentreX() - 6, r.getCentreY() + 6, 2.0f);
+    }
+
+    auto label = [&](const juce::String& t, int y) { g.setColour(kText); g.setFont(font(10.0f)); g.drawText(t, 20, y, 170, 14, juce::Justification::centredLeft, false); };
+    label("1.  WHAT TO SAVE", 88);
+    g.setColour(kDim); g.setFont(font(9.0f, false));
+    g.drawText("switch on everything you want", 200, 88, 340, 14, juce::Justification::centredLeft, false);
+    for (int i = 0; i < 6; ++i)
+    {
+        const auto r = rectOf(zChip0 + i).toFloat();
+        const bool on = (mask & chipBit(i)) != 0, hov = zone == zChip0 + i;
+        const juce::Colour c = chipColour(i);
+        g.setColour(on ? c : juce::Colour(15, 16, 19));
+        g.fillRoundedRectangle(r, 7.0f);
+        g.setColour(on || hov ? c : juce::Colour(58, 62, 70));
+        g.drawRoundedRectangle(r.reduced(0.5f), 7.0f, hov ? 1.6f : 1.0f);
+        g.setColour(on ? juce::Colour(14, 15, 17) : (hov ? c : kText));
+        g.setFont(font(11.0f));
+        g.drawText(kChipName[i], r.toNearestInt(), juce::Justification::centred, false);
+    }
+    g.setColour(kDim); g.setFont(font(9.0f, false));
+    g.drawText("SHOT = all layers together in one file.  The others = one layer alone.", 20, 150, 520, 14, juce::Justification::centredLeft, false);
+
+    label("2.  HOW MANY COPIES", 183);
+    for (int z : { (int) zMinus, (int) zPlus })
+    {
+        const auto r = rectOf(z).toFloat();
+        const bool hov = zone == z, dis = z == zMinus ? count <= 1 : count >= 10;
+        g.setColour(juce::Colour(15, 16, 19));
+        g.fillRoundedRectangle(r, 8.0f);
+        g.setColour(dis ? juce::Colour(40, 43, 49) : (hov ? kAccent : juce::Colour(70, 75, 84)));
+        g.drawRoundedRectangle(r.reduced(0.5f), 8.0f, hov ? 1.6f : 1.0f);
+        g.setColour(dis ? juce::Colour(60, 64, 72) : (hov ? kAccent : kText));
+        g.drawLine(r.getCentreX() - 9, r.getCentreY(), r.getCentreX() + 9, r.getCentreY(), 2.4f);
+        if (z == zPlus) g.drawLine(r.getCentreX(), r.getCentreY() - 9, r.getCentreX(), r.getCentreY() + 9, 2.4f);
+    }
+    g.setColour(kText);
+    g.setFont(font(30.0f));
+    g.drawText(juce::String(count), 250, 170, 66, 46, juce::Justification::centred, false);
+    g.setColour(kDim); g.setFont(font(9.0f, false));
+    g.drawText("1 to 10", 378, 170, 100, 46, juce::Justification::centredLeft, false);
+
+    label("3.  HOW DIFFERENT", 236);
+    {
+        const auto b = rectOf(zVar).toFloat();
+        g.setColour(juce::Colour(15, 16, 19));
+        g.fillRoundedRectangle(b, 6.0f);
+        g.setColour(kPunch); g.setOpacity(0.45f);
+        g.fillRoundedRectangle(b.withWidth(juce::jmax(8.0f, b.getWidth() * variation)), 6.0f);
+        g.setColour(zone == zVar ? kAccent : juce::Colour(58, 62, 70));
+        g.drawRoundedRectangle(b.reduced(0.5f), 6.0f, zone == zVar ? 1.6f : 1.0f);
+        g.setColour(kText); g.setFont(font(10.0f));
+        g.drawText(variation < 0.03f ? "NONE: all copies equal" : juce::String((int) std::lround(variation * 100.0f)), b.toNearestInt(), juce::Justification::centred, false);
+        g.setColour(kDim); g.setFont(font(8.5f, false));
+        g.drawText("similar", (int) b.getX(), (int) b.getBottom() + 1, 80, 11, juce::Justification::centredLeft, false);
+        g.drawText("different", (int) b.getRight() - 80, (int) b.getBottom() + 1, 80, 11, juce::Justification::centredRight, false);
+    }
+
+    label("4.  SAVE INTO", 281);
+    g.setColour(kDim); g.setFont(font(9.0f, false));
+    g.drawFittedText(proc.getExportFolder().getFullPathName(), juce::Rectangle<int>(200, 276, 236, 26), juce::Justification::centredLeft, 1, 0.8f);
+    {
+        const auto r = rectOf(zFolder).toFloat();
+        g.setColour(juce::Colour(15, 16, 19)); g.fillRoundedRectangle(r, 6.0f);
+        g.setColour(zone == zFolder ? kAccent : juce::Colour(58, 62, 70)); g.drawRoundedRectangle(r.reduced(0.5f), 6.0f, 1.0f);
+        g.setColour(zone == zFolder ? kAccent : kText); g.setFont(font(10.0f));
+        g.drawText("CHANGE", r.toNearestInt(), juce::Justification::centred, false);
+    }
+
     // the big button
     {
-        const juce::Rectangle<float> b(0.5f, 0.5f, (float) w - 1.0f, 23.0f);
-        const juce::Colour c = fresh && st == 2 ? kPunch : kAccent;
-        g.setColour(fresh && st == 2 ? c : juce::Colour(11, 12, 14));
-        g.fillRoundedRectangle(b, 6.0f);
-        g.setColour(zone == 0 || working || fresh ? c : juce::Colour(58, 62, 70));
-        g.drawRoundedRectangle(b, 6.0f, zone == 0 ? 1.4f : 1.0f);
-        g.setColour(fresh && st == 2 ? juce::Colour(14, 15, 17) : (zone == 0 || working ? c : kText));
-        g.setFont(font(11.0f));
-        juce::String t = "EXPORT SET";
-        if (working) t = "MAKING  " + juce::String(proc.getSetDone()) + " / " + juce::String(juce::jmax(1, proc.getSetTotal()));
-        else if (fresh) t = st == 2 ? "SAVED  " + juce::String(proc.getSetFiles()) + " FILES" : "NOTHING TO SAVE";
-        g.drawText(t, 0, 0, w, 24, juce::Justification::centred, false);
-    }
-    // count and what
-    for (int k = 0; k < 2; ++k)
-    {
-        const juce::Rectangle<float> b = k == 0 ? juce::Rectangle<float>(0.5f, 28.5f, 51.0f, 15.0f)
-                                                : juce::Rectangle<float>(56.5f, 28.5f, (float) w - 57.0f, 15.0f);
-        g.setColour(juce::Colour(11, 12, 14));
-        g.fillRoundedRectangle(b, 5.0f);
-        g.setColour(zone == k + 1 ? kAccent : juce::Colour(58, 62, 70));
-        g.drawRoundedRectangle(b, 5.0f, 1.0f);
-        g.setColour(zone == k + 1 ? kAccent : kText);
-        g.setFont(font(9.0f));
-        const juce::String t = k == 0 ? juce::String("x ") + juce::String(count)
-                                      : juce::String("SAVE:  ") + kSetChoices[whatIdx].label;
-        g.drawText(t, b.toNearestInt(), juce::Justification::centred, false);
-    }
-    // variation bar
-    {
-        const juce::Rectangle<float> b(0.5f, 48.5f, (float) w - 1.0f, 13.0f);
-        g.setColour(juce::Colour(11, 12, 14));
-        g.fillRoundedRectangle(b, 4.0f);
-        g.setColour(zone == 3 ? kAccent : kPunch);
-        g.setOpacity(0.35f);
-        g.fillRoundedRectangle(b.withWidth(juce::jmax(6.0f, b.getWidth() * variation)), 4.0f);
-        g.setColour(zone == 3 ? kAccent : juce::Colour(58, 62, 70));
-        g.drawRoundedRectangle(b, 4.0f, 1.0f);
-        g.setColour(kText);
-        g.setFont(font(9.0f));
-        g.drawText("VARIATION  " + juce::String((int) std::lround(variation * 100.0f)), b.toNearestInt(), juce::Justification::centred, false);
+        const int st = proc.getSetState();
+        const bool working = st == 1;
+        const auto r = rectOf(zGo).toFloat();
+        const bool doneOk = st == 2, none = st == 3;
+        const juce::Colour c = doneOk ? kPunch : kAccent;
+        g.setColour(doneOk ? c : juce::Colour(15, 16, 19));
+        g.fillRoundedRectangle(r, 8.0f);
+        g.setColour(zone == zGo || working || doneOk || none ? c : juce::Colour(90, 70, 60));
+        g.drawRoundedRectangle(r.reduced(0.5f), 8.0f, zone == zGo ? 2.0f : 1.4f);
+        g.setColour(doneOk ? juce::Colour(14, 15, 17) : (zone == zGo || working ? c : kText));
+        g.setFont(font(13.0f));
+        juce::String t = "EXPORT   " + juce::String(filesWanted()) + (filesWanted() == 1 ? " FILE" : " FILES");
+        if (working) t = "MAKING   " + juce::String(proc.getSetDone()) + " / " + juce::String(juce::jmax(1, proc.getSetTotal()));
+        else if (doneOk) t = "SAVED  " + juce::String(proc.getSetFiles()) + " FILES   -   CLICK TO SHOW THE FOLDER";
+        else if (none) t = "NOTHING TO SAVE   (turn the knobs of those layers up)";
+        g.drawText(t, r.toNearestInt(), juce::Justification::centred, false);
     }
 }
 
-void ExportSetPanel::mouseMove(const juce::MouseEvent& e)
+void ExportSetPage::mouseMove(const juce::MouseEvent& e)
 {
     const int z = zoneAt(e.getPosition());
-    if (z != zone) { zone = z; if (onHover) onHover(z < 0 ? -1 : 1000 + z); repaint(); }
+    if (z != zone)
+    {
+        zone = z; repaint();
+        if (onHover) onHover(z < 0 ? -1 : z >= zChip0 && z < zChip0 + 6 ? 1001 : z == zMinus || z == zPlus ? 1002 : z == zVar ? 1003 : z == zGo ? 1004 : z == zFolder ? 1005 : 1006);
+    }
 }
 
-void ExportSetPanel::setVariationFromX(int x)
+void ExportSetPage::setVariationFromX(int x)
 {
-    variation = juce::jlimit(0.0f, 1.0f, (float) x / (float) juce::jmax(1, getWidth()));
+    const auto b = rectOf(zVar);
+    variation = juce::jlimit(0.0f, 1.0f, (float) (x - b.getX()) / (float) b.getWidth());
     if (variation < 0.03f) variation = 0.0f;
     proc.apvts.state.setProperty("setVar", (double) variation, nullptr);
     repaint();
 }
 
-void ExportSetPanel::mouseDown(const juce::MouseEvent& e)
+void ExportSetPage::mouseDown(const juce::MouseEvent& e)
 {
     const int z = zoneAt(e.getPosition());
     auto& st = proc.apvts.state;
-    if (z == 0) save();
-    else if (z == 1)
+    if (z == zClose) { if (onClose) onClose(); return; }
+    if (z >= zChip0 && z < zChip0 + 6)
     {
-        count = e.mods.isRightButtonDown() ? (count <= 1 ? 10 : count - 1) : (count >= 10 ? 1 : count + 1);
-        st.setProperty("setCount", count, nullptr);
+        const int bit = chipBit(z - zChip0);
+        const int next = mask ^ bit;
+        if (next != 0) { mask = next; st.setProperty("setMask", mask, nullptr); } // at least one switch stays on
     }
-    else if (z == 2)
+    else if (z == zMinus) { count = juce::jmax(1, count - 1); st.setProperty("setCount", count, nullptr); }
+    else if (z == zPlus) { count = juce::jmin(10, count + 1); st.setProperty("setCount", count, nullptr); }
+    else if (z == zVar) setVariationFromX(e.x);
+    else if (z == zFolder)
     {
-        whatIdx = (whatIdx + (e.mods.isRightButtonDown() ? kNumSetChoices - 1 : 1)) % kNumSetChoices;
-        st.setProperty("setWhatIdx", whatIdx, nullptr);
+        chooser = std::make_unique<juce::FileChooser>("Choose the folder for the exported WAV files", proc.getExportFolder(), "*");
+        juce::Component::SafePointer<ExportSetPage> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                             [safe](const juce::FileChooser& fc)
+                             {
+                                 if (safe == nullptr || !fc.getResult().isDirectory()) return;
+                                 safe->proc.setExportFolder(fc.getResult());
+                                 safe->repaint();
+                             });
     }
-    else if (z == 3) setVariationFromX(e.x);
+    else if (z == zGo)
+    {
+        const int s = proc.getSetState();
+        if (s == 2) { const juce::File f(proc.getSetFolderText()); if (f.isDirectory()) f.revealToUser(); }
+        else if (s != 1) proc.startExportSet(count, variation, mask);
+        if (s == 2) proc.startExportSet(count, variation, mask); // a second click after showing: make it again
+    }
     repaint();
 }
 
-void ExportSetPanel::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& d)
+void ExportSetPage::mouseDrag(const juce::MouseEvent& e)
 {
-    if (zone != 1) return;
-    count = juce::jlimit(1, 10, count + (d.deltaY > 0 ? 1 : -1));
-    proc.apvts.state.setProperty("setCount", count, nullptr);
-    repaint();
-}
-
-void ExportSetPanel::mouseDrag(const juce::MouseEvent& e)
-{
-    if (zone == 3) setVariationFromX(e.x);
-}
-
-void ExportSetPanel::save()
-{
-    if (proc.getSetState() == 1) return;
-    shownState = 0;
-    proc.startExportSet(count, variation, kSetChoices[whatIdx].what);
-    if (onHover) onHover(1004);
+    if (zone == zVar) setVariationFromX(e.x);
 }
 
 // =====================================================================================
@@ -1183,9 +1297,21 @@ MainPanel::MainPanel(ShotgunProcessor& p)
     mixAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, paramDefs()[pMix].id, mixSlider);
     mixSlider.onValueChange = [this] { setHint(pMix); };
 
-    setPanel = std::make_unique<ExportSetPanel>(p);
-    setPanel->onHover = hover;
-    addAndMakeVisible(*setPanel);
+    setButton = std::make_unique<HeaderButton>("EXPORT SET");
+    setButton->onHover = hover;
+    addAndMakeVisible(*setButton);
+    setPage = std::make_unique<ExportSetPage>(p);
+    setPage->onHover = hover;
+    addChildComponent(*setPage); // above everything, hidden until the button is clicked
+    setPage->onClose = [this] { setPage->setVisible(false); setButton->active = false; setButton->repaint(); };
+    setButton->onClick = [this]
+    {
+        const bool show = !setPage->isVisible();
+        setPage->setVisible(show);
+        if (show) setPage->toFront(false);
+        setButton->active = show;
+        setButton->repaint();
+    };
 
     setHint(-1);
     setSize(kBaseW, kBaseH); // last, so resized() lays out every child
@@ -1207,6 +1333,7 @@ void MainPanel::setHint(int idx)
         const int ly = idx - 100;
         hintTitle = juce::String(layerName(ly)) + "  \xc2\xb7  SOUND";
         hintText = ly == sgi::LTail ? "Click to choose the place (field, forest, street, hangar...) or your own tail. Arrows: a new version of that place."
+                                    : ly == sgi::LCrack ? "Click to choose the weapon (pistol, rifle, bolt action, shotgun, grenade, safety, magazine) or your own sounds. Arrows: a new take of the same weapon."
                                     : "Click to choose your own sounds. Arrows: a new synth variant every time.";
         hintColour = layerCol[ly];
     }
@@ -1249,20 +1376,24 @@ void MainPanel::setHint(int idx)
         const int ly = (idx - pFxBase) / NumFx;
         const bool isTime = ((idx - pFxBase) % NumFx) == fOffset;
         hintTitle = juce::String(layerName(ly)) + (isTime ? "  \xc2\xb7  TIME" : "  \xc2\xb7  DRIVE");
-        hintText = isTime ? "When this layer starts compared with the shot. Minus: earlier (up to 4 ms). Plus: later (up to 16 ms). 0 = together with the shot. The setting is always the same for every shot."
+        hintText = isTime ? "When this layer starts compared with the shot. Left (minus): earlier, up to 45 ms before the shot. Right (plus): later, up to 16 ms. The middle is 0 = together with the shot. The setting is always the same for every shot."
                           : "Adds thickness and warmth to this layer. Turn right for a heavier, dirtier sound.";
         hintColour = layerCol[ly];
     }
     else if (idx >= 1000 && idx < 1010)
     {
         hintColour = kAccent;
-        static const char* ttl[5] = { "EXPORT SET", "HOW MANY", "WHAT TO SAVE", "VARIATION", "EXPORT SET" };
-        hintTitle = ttl[idx - 1000 < 5 ? idx - 1000 : 0];
-        if (idx == 1000) hintText = "Saves the chosen sound several times, each copy a little different (for a random container in FMOD). Copy 1 is the sound exactly as it is now. Files go into a new folder in your export folder.";
-        else if (idx == 1001) hintText = "How many copies, 1 to 10. Click: one more. Right-click: one less. The mouse wheel works too.";
-        else if (idx == 1002) hintText = "What to save: the full shot, one layer (PUNCH, KICK, CRACK, BODY, TAIL), all layers, or both. Click: next. Right-click: back.";
-        else if (idx == 1003) hintText = "How different the copies are. Low: almost the same. High: the same weapon, but clearly alive. 0 = all copies equal. Drag.";
-        else hintText = "Making the files in the background. You can keep working. This takes a few seconds.";
+        static const char* ttl[7] = { "EXPORT SET", "WHAT TO SAVE", "HOW MANY", "HOW DIFFERENT", "EXPORT", "SAVE INTO", "EXPORT SET" };
+        static const char* txt[7] = {
+            "Opens the page that saves the same sound several times, each copy a little different (for a random container in FMOD).",
+            "Click to switch on or off. SHOT is all layers together. PUNCH, KICK, MECHANISM, BODY, TAIL are single layers. Switch on as many as you like.",
+            "How many copies of every sound: 1 to 10. Copy 1 is the sound exactly as it is now.",
+            "How different the copies are. Left: almost the same. Right: the same weapon, but clearly alive. Drag the bar.",
+            "Makes the files in the background. You can keep working. The files go into a new folder inside your export folder.",
+            "The folder where the new folder with the files is made.",
+            "" };
+        hintTitle = ttl[idx - 1000 < 7 ? idx - 1000 : 0];
+        hintText = txt[idx - 1000 < 7 ? idx - 1000 : 0];
     }
     else if (idx < 0 || idx >= NumParams)
     {
@@ -1286,7 +1417,8 @@ void MainPanel::resized()
     for (int i = 0; i < cards.size(); ++i)
         cards[i]->setBounds(24 + (int) std::lround((double) i * (pw + 10.0)), 208, (int) pw, 552);
     mixSlider.setBounds(900, 30, 36, 36);
-    if (setPanel) setPanel->setBounds(444, 22, 184, 62);
+    if (setButton) setButton->setBounds(452, 34, 150, 34);
+    if (setPage) setPage->setBounds((1100 - kPageW) / 2, 205, kPageW, kPageH);
 }
 
 void MainPanel::timerCallback()
@@ -1355,7 +1487,7 @@ void MainPanel::paint(juce::Graphics& g)
     const int ms = (int) std::lround((double) proc.getLatencySamples() * 1000.0 / sr);
     g.setFont(font(10.0f));
     g.drawText("LATENCY  " + juce::String(ms) + " ms", 940, 28, 136, 14, juce::Justification::centredRight, false);
-    g.drawText("BUILD 16", 940, 44, 136, 14, juce::Justification::centredRight, false);
+    g.drawText("BUILD 21", 940, 44, 136, 14, juce::Justification::centredRight, false);
 
     // hint bar
     const juce::Rectangle<float> hb(24.0f, 768.0f, 1052.0f, 28.0f);

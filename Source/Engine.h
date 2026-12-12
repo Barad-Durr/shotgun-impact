@@ -19,7 +19,7 @@ namespace sgi
 {
 constexpr float kPi = 3.14159265358979f;
 enum Layer { LPunch = 0, LKick, LCrack, LBody, LTail, NumLayers };
-inline const char* layerNameOf(int ly) { static const char* n[5] = { "Punch", "Kick", "Crack", "Body", "Tail" }; return n[ly < 0 ? 0 : ly > 4 ? 4 : ly]; }
+inline const char* layerNameOf(int ly) { static const char* n[5] = { "Punch", "Kick", "Mechanism", "Body", "Tail" }; return n[ly < 0 ? 0 : ly > 4 ? 4 : ly]; }
 
 inline const char* envName(int i)
 {
@@ -33,8 +33,11 @@ inline float lowHz(float x) { return 20.0f * std::pow(100.0f, x); }     // 20 Hz
 inline float highHz(float x) { return 200.0f * std::pow(100.0f, x); }   // 200 Hz ... 20 kHz
 inline float bellHz(float x) { return 40.0f * std::pow(400.0f, x); }    // 40 Hz ... 16 kHz
 inline float bellDb(float x) { return (x - 0.5f) * 36.0f; }             // -18 ... +18 dB
-constexpr float kEarlyMs = 4.0f;                                         // a layer may start up to this much before the shot
-inline float offsetMs(float x) { return -kEarlyMs + 20.0f * x; }          // -4 ... +16 ms (x = 0.2 is zero)
+constexpr float kEarlyMs = 45.0f;                                        // a layer may start up to this much before the shot
+constexpr float kLateMs = 16.0f;                                         // ... or this much after it
+// the knob: the middle is zero, left goes to -45 ms, right to +16 ms
+inline float offsetMs(float x) { return x < 0.5f ? kEarlyMs * 2.0f * (x - 0.5f) : kLateMs * 2.0f * (x - 0.5f); }
+inline float xFromMs(float ms) { ms = ms < -kEarlyMs ? -kEarlyMs : ms > kLateMs ? kLateMs : ms; return 0.5f + (ms < 0.0f ? ms / (kEarlyMs * 2.0f) : ms / (kLateMs * 2.0f)); }
 constexpr float kBellQ = 1.0f, kCutQ = 0.7071f;
 } // namespace fxmap
 constexpr int kBins = 400; // result screen: 400 bins x 4 ms = 1.6 s
@@ -61,10 +64,12 @@ struct Params
         float low = 0.0f, high = 1.0f, freq = 0.5f, gain = 0.5f, drive = 0.0f; // 0..1, see fxmap
         bool solo = false, mute = false;
         bool eqOn = true, driveOn = true; // switches: the EQ and the DRIVE can be taken out of the chain
-        float offset = 0.2f;              // when the layer starts, compared with the shot (see fxmap::offsetMs)
+        float offset = 0.5f;              // when the layer starts, compared with the shot (see fxmap::offsetMs)
     } fx[NumLayers];
     int var[NumLayers] = { 0, 0, 0, 0, 0 }; // which synth variant each layer uses (0 = the first one)
     int tailEnv = 0;                        // where the shot happens (see kEnvName)
+    int mechPart = 0;                       // which part of that weapon (0 = the whole cycle)
+    int mechMode = 0;                       // what the MECHANISM layer plays: pistol, rifle, ... (see mechModeName)
     int exportLayer = -1;                   // 0..4: output only this one layer; kExportAll: all made layers, no shot (used to save WAVs)
     int micro = 0; float microAmt = 0.0f;   // export only: copy number and how different the copies are (0 = the sound as it is)
     float trimDb[NumLayers] = { 0, 0, 0, 0, 0 }; // export only: small level differences between copies
@@ -231,7 +236,7 @@ public:
         fastHist.assign((size_t) std::max(8, (int) std::lround(0.002 * sampleRate)), 0.0f);
         reset();
         for (auto& v : bVar) v = -1;
-        bTune = bBright = bEnv = bSize = bTVar = bMicro = bMicroAmt = -1;
+        bTune = bBright = bMode = bPart = bEnv = bSize = bTVar = bMicro = bMicroAmt = -1;
         for (auto& x : syn) x.reset();
         curIR.reset();
         if (startThread) startBuilder();
@@ -390,6 +395,13 @@ public:
             }
 
             // ---- sum, DISTANCE ----
+            // the clicks of the weapon's own parts are only heard close up: with distance they die out first
+            if (sDist > 0.001f)
+            {
+                const float meters = 0.01f * std::pow(500000.0f, sDist);
+                const float gM = 1.0f / (1.0f + std::pow(meters * 0.5f, 1.5f));
+                lay[LCrack][0] *= gM; lay[LCrack][1] *= gM;
+            }
             float dL = sL, dR = sR;
             for (int k = 0; k < NumLayers; ++k) { dL += lay[k][0]; dR += lay[k][1]; }
             if (p.exportLayer >= 0 && p.exportLayer < NumLayers) { dL = lay[p.exportLayer][0]; dR = lay[p.exportLayer][1]; }
@@ -674,8 +686,8 @@ private:
     std::shared_ptr<const PIR> curIR;
     std::thread worker;
     std::atomic<bool> quit { false };
-    std::atomic<int> rVar[4], rTune { 0 }, rBright { 0 }, rEnv { 0 }, rSize { 0 }, rTVar { 0 }, rMicro { 0 }, rMicroAmt { 0 };
-    int bVar[4] = { -1, -1, -1, -1 }, bTune = -1, bBright = -1, bEnv = -1, bSize = -1, bTVar = -1, bMicro = -1, bMicroAmt = -1;
+    std::atomic<int> rVar[4], rTune { 0 }, rBright { 0 }, rMode { 0 }, rPart { 0 }, rEnv { 0 }, rSize { 0 }, rTVar { 0 }, rMicro { 0 }, rMicroAmt { 0 };
+    int bVar[4] = { -1, -1, -1, -1 }, bTune = -1, bBright = -1, bMode = -1, bPart = -1, bEnv = -1, bSize = -1, bTVar = -1, bMicro = -1, bMicroAmt = -1;
     std::mutex pubMx;
     std::shared_ptr<const Sample> pubSyn[4];
     std::shared_ptr<const PIR> pubIR;
@@ -700,6 +712,8 @@ private:
         for (int i = 0; i < 4; ++i) rVar[i].store(p.var[i], std::memory_order_relaxed);
         rTune.store((int) std::lround(dsp::clampf(p.kickTune, 0.0f, 1.0f) * 64.0f), std::memory_order_relaxed);
         rBright.store((int) std::lround(dsp::clampf(p.crackBright, 0.0f, 1.0f) * 32.0f), std::memory_order_relaxed);
+        rMode.store(std::max(0, std::min(mechModeCount() - 1, p.mechMode)), std::memory_order_relaxed);
+        rPart.store(std::max(0, std::min(mechPartCount(std::max(0, std::min(mechModeCount() - 1, p.mechMode))) - 1, p.mechPart)), std::memory_order_relaxed);
         rEnv.store(p.tailEnv, std::memory_order_relaxed);
         rSize.store((int) std::lround(dsp::clampf(p.tailSize, 0.0f, 1.0f) * 24.0f), std::memory_order_relaxed);
         rTVar.store(p.var[LTail], std::memory_order_relaxed);
@@ -730,23 +744,23 @@ public:
     void buildPending()
     {
         const int var[4] = { rVar[0].load(), rVar[1].load(), rVar[2].load(), rVar[3].load() };
-        const int tune = rTune.load(), bright = rBright.load(), micro = rMicro.load(), mamt = rMicroAmt.load();
+        const int tune = rTune.load(), bright = rBright.load(), micro = rMicro.load(), mamt = rMicroAmt.load(), mode = rMode.load(), part = rPart.load();
         const bool microChanged = micro != bMicro || mamt != bMicroAmt;
         for (int ly = 0; ly < 4; ++ly)
         {
-            const bool need = microChanged || var[ly] != bVar[ly] || (ly == LKick && tune != bTune) || (ly == LCrack && bright != bBright);
+            const bool need = microChanged || var[ly] != bVar[ly] || (ly == LKick && tune != bTune) || (ly == LCrack && (bright != bBright || mode != bMode || part != bPart));
             if (!need) continue;
             SynthOut o;
             const double ma = (double) mamt / 8.0;
             if (ly == LPunch) o = synthPunch(var[ly], (double) sr, micro, ma);
             else if (ly == LKick) o = synthKick(var[ly], (float) tune / 64.0f, (double) sr, micro, ma);
-            else if (ly == LCrack) o = synthCrack(var[ly], (float) bright / 32.0f, (double) sr, micro, ma);
+            else if (ly == LCrack) o = synthMech(var[ly], (float) bright / 32.0f, mode, part, (double) sr, micro, ma);
             else o = synthBody(var[ly], (double) sr, micro, ma);
             auto sp = toSample(o);
             { std::lock_guard<std::mutex> g(pubMx); pubSyn[ly] = sp; pubSeq.fetch_add(1, std::memory_order_release); }
             bVar[ly] = var[ly];
             if (ly == LKick) bTune = tune;
-            if (ly == LCrack) bBright = bright;
+            if (ly == LCrack) { bBright = bright; bMode = mode; bPart = part; }
         }
         const int env = rEnv.load(), size = rSize.load(), tv = rTVar.load();
         if (env != bEnv || size != bSize || tv != bTVar || microChanged)

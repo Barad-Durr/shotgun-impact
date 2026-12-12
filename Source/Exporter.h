@@ -116,28 +116,26 @@ inline Params makeVariation(const Params& base, int i, float amt)
     {
         p.trimDb[ly] = u() * (ly == LTail ? 1.5f : 1.0f) * amt;
         const float ms = u() * (ly == LTail ? 1.0f : 0.4f) * amt;
-        p.fx[ly].offset = cl(p.fx[ly].offset + ms / 20.0f);
+        p.fx[ly].offset = cl(fxmap::xFromMs(fxmap::offsetMs(p.fx[ly].offset) + ms));
     }
     return p;
 }
 
-enum SetWhat { kSetBoth = 0, kSetFull = 1, kSetLayers = 2, kSetOne = 10 }; // kSetOne + layer: only that layer
+// what to save: a set of switches. bit 0 = the full shot (all made layers together), bit 1 + layer = that layer alone
+constexpr int kSetShotBit = 1;
+constexpr int kSetLayerBit(int ly) { return 2 << ly; }
 
 // Makes the whole set. sink gets each finished file (name without extension); it returns false to stop.
 // All copies of one sound get the same gain (the loudest of them at -8 dB), so the small level differences stay.
 template <class Sink, class Progress>
 inline int renderSet(const Params& base, const std::shared_ptr<const Sample> samples[NumLayers], double sampleRate,
-                     int count, float amt, int what, Sink&& sink, Progress&& progress)
+                     int count, float amt, int mask, Sink&& sink, Progress&& progress)
 {
     count = std::max(1, std::min(count, 10));
     std::vector<int> kinds;
-    if (what >= kSetOne && what < kSetOne + NumLayers) kinds.push_back(what - kSetOne); // just one layer
-    else
-    {
-        if (what != kSetLayers) kinds.push_back(kExportAll);
-        if (what != kSetFull) for (int ly = 0; ly < NumLayers; ++ly) kinds.push_back(ly);
-    }
-    static const char* nm[NumLayers] = { "Punch", "Kick", "Crack", "Body", "Tail" };
+    if (mask & kSetShotBit) kinds.push_back(kExportAll);
+    for (int ly = 0; ly < NumLayers; ++ly) if (mask & kSetLayerBit(ly)) kinds.push_back(ly);
+    static const char* nm[NumLayers] = { "Punch", "Kick", "Mech", "Body", "Tail" };
     const int total = (int) kinds.size() * count;
     int done = 0, written = 0;
     for (int kind : kinds)
@@ -158,7 +156,7 @@ inline int renderSet(const Params& base, const std::shared_ptr<const Sample> sam
             std::vector<float> ol, orr;
             if (!finishFile(rl[(size_t) i], rr[(size_t) i], sampleRate, pkMax, g, ol, orr)) continue;
             char num[16]; std::snprintf(num, sizeof(num), "_%02d", i + 1);
-            const std::string name = std::string(kind == kExportAll ? "Full" : nm[kind]) + num;
+            const std::string name = std::string(kind == kExportAll ? "Shot" : nm[kind]) + num;
             if (!sink(name, ol, orr)) return written;
             ++written;
         }

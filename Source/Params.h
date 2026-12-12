@@ -36,9 +36,9 @@ inline const ParamDef* paramDefs()
             { "punch", "Punch", 0.50f },
             { "kick", "Kick", 0.50f },
             { "kickTune", "Kick Tune", 0.40f },
-            { "crack", "Crack", 0.50f },
-            { "crackBright", "Crack Bright", 0.50f },
-            { "crackWidth", "Crack Width", 0.50f },
+            { "crack", "Mechanism", 0.50f },
+            { "crackBright", "Mechanism Bright", 0.50f },
+            { "crackWidth", "Mechanism Width", 0.50f },
             { "body", "Body", 0.50f },
             { "bodyWidth", "Body Width", 0.50f },
             { "tail", "Tail", 0.40f },
@@ -49,10 +49,10 @@ inline const ParamDef* paramDefs()
             { "mix", "Mix", 1.00f },
         };
         const char* lay[5] = { "punch", "kick", "crack", "body", "tail" };
-        const char* layNice[5] = { "Punch", "Kick", "Crack", "Body", "Tail" };
+        const char* layNice[5] = { "Punch", "Kick", "Mechanism", "Body", "Tail" };
         const char* field[NumFx] = { "LowCut", "HighCut", "EqFreq", "EqGain", "Drive", "Solo", "Mute", "EqOn", "DriveOn", "Offset" };
         const char* fieldNice[NumFx] = { "Low Cut", "High Cut", "EQ Freq", "EQ Gain", "Drive", "Solo", "Mute", "EQ On", "Drive On", "Time" };
-        const float fdef[NumFx] = { 0.0f, 1.0f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.2f };
+        const float fdef[NumFx] = { 0.0f, 1.0f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.5f };
         keep.reserve((size_t) NumParams * 2);
         for (int i = 0; i < pFxBase; ++i) defs.push_back(first[i]);
         for (int l = 0; l < 5; ++l)
@@ -69,6 +69,6 @@ inline const ParamDef* paramDefs()
 // The five layers that can use the user's own sounds.
 inline const char* layerName(int layer)
 {
-    static const char* n[5] = { "PUNCH", "KICK", "CRACK", "BODY", "TAIL" };
+    static const char* n[5] = { "PUNCH", "KICK", "MECHANISM", "BODY", "TAIL" };
     return n[layer];
 }

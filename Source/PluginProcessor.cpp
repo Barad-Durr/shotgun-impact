@@ -85,6 +85,8 @@ void ShotgunProcessor::fillParams(sgi::Params& p) const
         f.offset = raw[(size_t) fxIndex(ly, fOffset)]->load();
     }
     p.tailEnv = tailEnv.load();
+    p.mechMode = mechMode.load();
+    p.mechPart = mechPart.load();
 }
 
 void ShotgunProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -193,11 +195,28 @@ void ShotgunProcessor::setTailEnv(int env)
     apvts.state.setProperty("env", juce::String(e), nullptr);
 }
 
+void ShotgunProcessor::setMechMode(int mode)
+{
+    const int m = std::max(0, std::min(sgi::mechModeCount() - 1, mode));
+    mechMode.store(m);
+    apvts.state.setProperty("mech", juce::String(m), nullptr);
+    setMechPart(0); // a new weapon starts with its whole cycle
+}
+
+void ShotgunProcessor::setMechPart(int part)
+{
+    const int pt = std::max(0, std::min(sgi::mechPartCount(mechMode.load()) - 1, part));
+    mechPart.store(pt);
+    apvts.state.setProperty("mechPart", juce::String(pt), nullptr);
+}
+
 void ShotgunProcessor::readChoicesFromState()
 {
     for (int ly = 0; ly < sgi::NumLayers; ++ly)
         variant[(size_t) ly].store(std::max(0, std::min(99999, apvts.state.getProperty(varKey(ly)).toString().getIntValue())));
     tailEnv.store(std::max(0, std::min(sgi::kNumEnv - 1, apvts.state.getProperty("env").toString().getIntValue())));
+    mechMode.store(std::max(0, std::min(sgi::mechModeCount() - 1, apvts.state.getProperty("mech").toString().getIntValue())));
+    mechPart.store(std::max(0, std::min(sgi::mechPartCount(mechMode.load()) - 1, apvts.state.getProperty("mechPart").toString().getIntValue())));
 }
 
 void ShotgunProcessor::loadSampleFor(int layer)
@@ -314,7 +333,7 @@ juce::File ShotgunProcessor::defaultExportFile(int layer) const
     juce::File dir = getExportFolder();
     dir.createDirectory();
     const juce::String own = getSoundName(layer);
-    juce::String what = own.isEmpty() ? juce::String("synth") + juce::String(getVariant(layer) + 1) : own;
+    juce::String what = own.isEmpty() ? (layer == sgi::LCrack ? juce::String(sgi::mechModeName(getMechMode())).replace(" ", "") + juce::String("_") + juce::String(sgi::mechPartName(getMechMode(), getMechPart())).replace(" ", "").replace(".", "") + juce::String("_") : juce::String("synth")) + juce::String(getVariant(layer) + 1) : own;
     what = what.removeCharacters("\\/:*?\"<>|");
     if (own.isNotEmpty()) what = juce::File(what).getFileNameWithoutExtension();
     const juce::String base = juce::String("ShotgunImpact_") + layerName(layer) + "_" + what;
@@ -355,9 +374,13 @@ void ShotgunProcessor::startExportSet(int count, float variation, int what)
     const double rate = hostRate > 8000.0 ? hostRate : 48000.0;
     juce::File dir = getExportFolder();
     dir.createDirectory();
-    juce::String token = what == sgi::kSetFull ? "Shot" : what == sgi::kSetLayers ? "Layers" : what == sgi::kSetBoth ? "All"
-                         : juce::String(sgi::layerNameOf(what - sgi::kSetOne));
-    const bool placeMatters = what < sgi::kSetOne || what == sgi::kSetOne + sgi::LTail;
+    // the folder says what is inside: one sound = its name, several = "Set"
+    int kindsOn = 0, only = -1;
+    if (what & sgi::kSetShotBit) { ++kindsOn; only = sgi::kExportAll; }
+    for (int ly = 0; ly < sgi::NumLayers; ++ly) if (what & sgi::kSetLayerBit(ly)) { ++kindsOn; only = ly; }
+    juce::String token = kindsOn != 1 ? juce::String("Set") : only == sgi::kExportAll ? juce::String("Shot") : juce::String(sgi::layerNameOf(only));
+    if (kindsOn == 1 && only == sgi::LCrack) token += "_" + juce::String(sgi::mechModeName(p.mechMode)).replace(" ", "") + "_" + juce::String(sgi::mechPartName(p.mechMode, p.mechPart)).replace(" ", "").replace(".", "");
+    const bool placeMatters = kindsOn != 1 || only == sgi::kExportAll || only == sgi::LTail;
     const juce::String base = juce::String("ShotgunImpact_") + token + (placeMatters ? juce::String("_") + sgi::envName(p.tailEnv) : juce::String());
     juce::File folder = dir.getChildFile(base);
     for (int i = 2; folder.exists() && i < 1000; ++i)

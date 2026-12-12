@@ -219,29 +219,48 @@ private:
 // The whole plugin picture, laid out at a fixed size (kBaseW x kBaseH); the editor scales it.
 constexpr int kBaseW = 1100, kBaseH = 808;
 
-// "EXPORT SET": the same sound several times, each copy a little different. Count, what, how different: all visible.
-class ExportSetPanel : public juce::Component, private juce::Timer
+// A plain button in the header.
+class HeaderButton : public juce::Component
 {
 public:
-    explicit ExportSetPanel(ShotgunProcessor&);
+    explicit HeaderButton(const juce::String& t) : text(t) {}
+    void paint(juce::Graphics&) override;
+    void mouseEnter(const juce::MouseEvent&) override { hover = true; repaint(); if (onHover) onHover(1000); }
+    void mouseExit(const juce::MouseEvent&) override { hover = false; repaint(); if (onHover) onHover(-1); }
+    void mouseUp(const juce::MouseEvent& e) override { if (getLocalBounds().contains(e.getPosition()) && onClick) onClick(); }
+    std::function<void()> onClick;
+    std::function<void(int)> onHover;
+    bool active = false;
+
+private:
+    juce::String text;
+    bool hover = false;
+};
+
+// EXPORT SET: the same sound several times, each copy a little different. One clear page: what to save (switches),
+// how many (- and +), how different (a bar), where to (a folder), and one big button.
+class ExportSetPage : public juce::Component, private juce::Timer
+{
+public:
+    explicit ExportSetPage(ShotgunProcessor&);
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
-    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMove(const juce::MouseEvent&) override;
     void mouseExit(const juce::MouseEvent&) override { zone = -1; if (onHover) onHover(-1); repaint(); }
     std::function<void(int)> onHover;
+    std::function<void()> onClose;
 
 private:
     void timerCallback() override;
     int zoneAt(juce::Point<int>) const;
+    juce::Rectangle<int> rectOf(int zone) const;
     void setVariationFromX(int x);
-    void save();
+    int filesWanted() const;
     ShotgunProcessor& proc;
-    int zone = -1, shownState = 0;
-    int count = 5, whatIdx = 0; // whatIdx: place in the list of things that can be saved
+    int zone = -1, mask = 1, count = 5;
     float variation = 0.4f;
-    juce::uint32 doneAt = 0;
+    std::unique_ptr<juce::FileChooser> chooser;
 };
 
 class MainPanel : public juce::Component, private juce::Timer
@@ -261,7 +280,8 @@ private:
     ShotScreen screen;
     juce::OwnedArray<ModuleCard> cards;
     juce::Slider mixSlider;
-    std::unique_ptr<ExportSetPanel> setPanel;
+    std::unique_ptr<HeaderButton> setButton;
+    std::unique_ptr<ExportSetPage> setPage;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> mixAtt;
     float inLevel = 0.0f, outLevel = 0.0f, grSmooth = 0.0f;
     juce::String hintTitle, hintText;

@@ -62,13 +62,17 @@ public:
     juce::File defaultExportFile(int layer) const;        // a new name in Music/Shotgun Impact Exports
     bool exportLayerTo(int layer, const juce::File& target); // false = nothing to save (e.g. the knob is at zero)
     // ---- save a SET: the same sound several times, a little different each time (works in the background) ----
-    void startExportSet(int count, float variation, int what);  // what: 0 full shot + layers, 1 full shot, 2 layers
+    void startExportSet(int count, float variation, int what);  // what: switches, see Exporter.h (full shot, each layer)
     int getSetState() const { return setState.load(); }          // 0 nothing yet, 1 working, 2 done, 3 nothing to save
     int getSetDone() const { return setDone.load(); }
     int getSetTotal() const { return setTotal.load(); }
     int getSetFiles() const { return setFiles.load(); }
     juce::String getSetFolderText() const { const juce::ScopedLock l(setLock); return setText; }
     void setTailEnv(int env);
+    int getMechMode() const { return mechMode.load(); }
+    void setMechMode(int mode);
+    int getMechPart() const { return mechPart.load(); }
+    void setMechPart(int part);
 
     // ---- live data for the editor ----
     sgi::Engine& getEngine() { return engine; }
@@ -81,6 +85,8 @@ private:
     sgi::Engine engine;
     std::array<std::atomic<int>, sgi::NumLayers> variant {};
     std::atomic<int> tailEnv { 0 };
+    std::atomic<int> mechMode { 0 };
+    std::atomic<int> mechPart { 0 };
     void readChoicesFromState();
     void fillParams(sgi::Params& p) const;
     std::array<std::atomic<float>*, NumParams> raw {};
