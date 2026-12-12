@@ -314,13 +314,37 @@ inline void addEvent(std::vector<double>& y, const Ev& e, double R, double b, in
     // 2. the crunch: noise through a band around nHz, a very fast attack and a short decay
     {
         Rng common(seed * 7 + 1), own(seed * 13 + (uint64_t) ch + 5);
-        BQ bp, hp; bp.set(2, e.nHz * sb, 0.9, R); hp.set(1, std::max(800.0, e.nHz * sb * 0.35), 0.7071, R);
+        BQ bp, hp; bp.set(2, e.nHz * sb * 1.25, 0.55, R); hp.set(1, std::max(1000.0, e.nHz * sb * 0.4), 0.7071, R);
         const size_t n = (size_t) (std::min(0.08, e.nTau * 16.0) * R);
         for (size_t k = 0; k < n && s0 + k < N; ++k)
         {
             const double t = (double) k / R;
             const double x = 0.78 * common.gauss() + 0.45 * own.gauss();
-            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 1.7) * (1.0 - ex(t, 0.00003)) * e.lvl * e.nLvl * 4.4;
+            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 3.2) * (1.0 - ex(t, 0.00003)) * e.lvl * e.nLvl * 4.4;
+        }
+    }
+    // 2b. air: the real parts are very bright, a lot of energy sits at 6-12 kHz
+    {
+        Rng common(seed * 11 + 2), own(seed * 17 + (uint64_t) ch + 6);
+        BQ bp, hp; bp.set(2, 8200.0 * sb, 0.6, R); hp.set(1, 4500.0, 0.7071, R);
+        const size_t n = (size_t) (std::min(0.05, e.nTau * 12.0 + 0.004) * R);
+        for (size_t k = 0; k < n && s0 + k < N; ++k)
+        {
+            const double t = (double) k / R;
+            const double x = 0.78 * common.gauss() + 0.45 * own.gauss();
+            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 2.0 + 0.0012) * (1.0 - ex(t, 0.00002)) * e.lvl * e.nLvl * 1.2 * (0.5 + 0.5 * e.hard);
+        }
+    }
+    // 2c. the clack: real parts have a lot of energy at 1-3 kHz (the metal body of the part), short and dry
+    {
+        Rng common(seed * 19 + 3), own(seed * 23 + (uint64_t) ch + 7);
+        BQ bp, hp; bp.set(2, std::min(2600.0, 900.0 + e.nHz * 0.3) * sb, 0.8, R); hp.set(1, 600.0, 0.7071, R);
+        const size_t n = (size_t) (std::min(0.06, e.nTau * 14.0 + 0.004) * R);
+        for (size_t k = 0; k < n && s0 + k < N; ++k)
+        {
+            const double t = (double) k / R;
+            const double x = 0.78 * common.gauss() + 0.45 * own.gauss();
+            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 3.5 + 0.002) * (1.0 - ex(t, 0.00004)) * e.lvl * e.nLvl * 2.2;
         }
     }
     // 3. the knock: a damped sine that falls a little in pitch
@@ -333,7 +357,7 @@ inline void addEvent(std::vector<double>& y, const Ev& e, double R, double b, in
             const double t = (double) k / R;
             const double f = f0 * (1.0 + 0.22 * ex(t, 0.0035));
             ph += 2.0 * kPi * f / R;
-            y[s0 + k] += std::sin(ph) * ex(t, e.tauBody) * (1.0 - ex(t, 0.00015)) * e.lvl * e.bodyLvl * 1.3;
+            y[s0 + k] += std::sin(ph) * ex(t, e.tauBody) * (1.0 - ex(t, 0.00015)) * e.lvl * e.bodyLvl * 0.55;
         }
     }
     // 4. the ring: free-bar modes
@@ -341,9 +365,9 @@ inline void addEvent(std::vector<double>& y, const Ev& e, double R, double b, in
         static const double ratio[4] = { 1.0, 2.756, 5.404, 8.933 }, amp[4] = { 1.0, 0.55, 0.30, 0.16 };
         for (int n = 0; n < 4; ++n)
         {
-            const double fi = e.fRes * sb * ratio[n] * (1.0 + 0.012 * rng.bi()) * (ch == 0 ? 1.0 : 1.0035);
+            const double fi = e.fRes * 1.7 * sb * ratio[n] * (1.0 + 0.012 * rng.bi()) * (ch == 0 ? 1.0 : 1.0035);
             if (fi > 11000.0) break;
-            const double ti = 0.6 * e.tauRes / (1.0 + 0.8 * n), ph = 2.0 * kPi * rng.uni();
+            const double ti = 0.95 * e.tauRes / (1.0 + 0.8 * n), ph = 2.0 * kPi * rng.uni();
             const size_t len = (size_t) (std::min(0.7, ti * 8.0) * R);
             for (size_t k = 0; k < len && s0 + k < N; ++k)
             {
@@ -414,8 +438,8 @@ inline SynthOut synthMech(int var, float bright, int mode, int part, double sr, 
         std::vector<double>& y = ch == 0 ? yl : yr;
         for (size_t i = 0; i < evs.size(); ++i)
             addEvent(y, evs[i], R, b, ch, (uint64_t) (var * 101 + mode * 7919 + part * 1301 + (int) i * 613 + micro * 57 + 11));
-        BQ hp, lp; hp.set(1, 110.0, 0.7071, R); lp.set(0, 9500.0 + 5000.0 * b, 0.7071, R);
-        for (auto& v : y) v = lp.process(hp.process(v));
+        BQ hp, hp2, lp; hp.set(1, 420.0, 0.7071, R); hp2.set(1, 420.0, 0.7071, R); lp.set(0, 9500.0 + 5000.0 * b, 0.7071, R); // real parts are all bright: nothing low
+        for (auto& v : y) v = lp.process(hp2.process(hp.process(v)));
         for (auto& v : y) v = std::atan(1.7 * v) / 1.7; // a firm, soft clip: fat, with no hard edges
     }
     return finish(yl, yr, sr, -25.0, 0.26 * std::pow(10.0, sc.db / 20.0), 1.0);

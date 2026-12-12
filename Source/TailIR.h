@@ -36,10 +36,10 @@ struct TailEnv
 inline const TailEnv& tailEnv(int i)
 {
     static const TailEnv e[kNumEnv] = {
-        /* FIELD  */ { 0.30f, 1.10f, { 1.0f, 1.0f, 0.95f, 0.75f, 0.45f, 0.25f, 0.12f }, 14, 40, 0.8f, 1.6f, 0.0f, 40, 0.0f, 1500 },
-        /* FOREST */ { 0.45f, 1.50f, { 0.9f, 1.0f, 0.95f, 0.7f, 0.42f, 0.22f, 0.10f }, 6, 16, 0.8f, 1.5f, -4.0f, 18, 0.0f, 1100 },
+        /* FIELD  */ { 0.22f, 0.80f, { 2.4f, 2.0f, 1.3f, 0.65f, 0.24f, 0.09f, 0.04f }, 22, 60, 0.9f, 1.8f, -1.0f, 30, 0.0f, 850 },
+        /* FOREST */ { 0.28f, 0.95f, { 1.2f, 1.2f, 1.0f, 0.6f, 0.3f, 0.12f, 0.05f }, 8, 20, 0.8f, 1.6f, -1.0f, 14, 0.0f, 900 },
         /* STREET */ { 0.60f, 2.00f, { 1.0f, 1.0f, 1.0f, 0.9f, 0.7f, 0.45f, 0.25f }, 9, 24, 0.7f, 1.7f, -8.0f, 26, 0.0f, 2500 },
-        /* ROOM   */ { 0.20f, 0.75f, { 1.1f, 1.05f, 1.0f, 0.88f, 0.7f, 0.48f, 0.3f }, 3.2f, 6.0f, 0.7f, 1.5f, -6.0f, 6, 0.0f, 5500 },
+        /* ROOM   */ { 0.16f, 0.60f, { 1.2f, 1.1f, 1.0f, 0.8f, 0.55f, 0.3f, 0.16f }, 4.0f, 8.0f, 0.8f, 1.6f, -6.0f, 5, 0.0f, 4200 },
         /* HALL   */ { 1.20f, 3.60f, { 1.25f, 1.15f, 1.0f, 0.88f, 0.68f, 0.48f, 0.28f }, 16, 38, 0.8f, 1.6f, -5.0f, 24, 0.0f, 3500 },
         /* HANGAR */ { 2.00f, 6.00f, { 1.0f, 1.0f, 1.0f, 0.95f, 0.8f, 0.6f, 0.4f }, 14, 30, 0.8f, 1.6f, -6.0f, 14, 0.0f, 4500 },
         /* TUNNEL */ { 1.80f, 5.00f, { 1.3f, 1.2f, 1.0f, 0.78f, 0.55f, 0.36f, 0.2f }, 10, 26, 0.8f, 1.6f, -7.0f, 16, 0.0f, 2200 },
@@ -54,10 +54,10 @@ struct Echo { double ms, relDb, fc, smear; }; // when, how far above the diffuse
 
 inline int echoTable(int env, Echo* out)
 {
-    static const Echo field[] = { { 170, 3, 2400, 28 }, { 390, 2, 1700, 46 }, { 690, 1, 1200, 70 } };
-    static const Echo forest[] = { { 70, 0.5, 1700, 22 }, { 150, -0.5, 1300, 36 } };
+    static const Echo field[] = { { 260, 1.5, 900, 45 }, { 620, 1.0, 700, 90 } }; // far, dark, smeared: the horizon, a distant tree line
+    static const Echo forest[] = { { 28, 1, 2200, 6 }, { 41, 0.5, 2000, 7 }, { 63, 1, 1900, 9 }, { 88, 0, 1700, 11 }, { 117, 0.5, 1500, 13 }, { 155, -0.5, 1300, 16 }, { 205, -1, 1100, 20 }, { 270, -1.5, 950, 26 } }; // trunks and branches: many small soft scatterers
     static const Echo street[] = { { 45, 6, 4200, 9 }, { 95, 4, 3300, 14 }, { 170, 3, 2600, 22 }, { 300, 1, 1900, 34 } };
-    static const Echo room[] = { { 3.5, 8, 9000, 1.2 }, { 5.1, 7, 8500, 1.5 }, { 7.9, 6, 8000, 1.8 }, { 11.6, 5, 7500, 2.2 }, { 16.8, 4, 7000, 2.6 }, { 23, 3, 6500, 3.0 } };
+    static const Echo room[] = { { 5.2, 3, 4200, 3.0 }, { 9.4, 2.5, 3800, 4.0 }, { 14.7, 2, 3400, 5.0 }, { 22, 1, 3000, 6.0 } }; // soft, dark, smeared: no hard bright slaps that sound like metal
     static const Echo hall[] = { { 17, 6, 7000, 3.0 }, { 26, 5, 6500, 3.5 }, { 37, 5, 6000, 4.0 }, { 52, 4, 5500, 5.0 }, { 71, 3, 5000, 6.0 }, { 95, 2, 4500, 8.0 } };
     static const Echo hangar[] = { { 38, 7, 6500, 5 }, { 74, 6, 5500, 7 }, { 121, 5, 4800, 9 }, { 190, 4, 4200, 12 }, { 290, 3, 3600, 16 } };
     static const Echo tunnel[] = { { 55, 6, 3200, 12 }, { 140, 6, 2800, 16 }, { 235, 5, 2500, 20 }, { 350, 4, 2200, 26 }, { 480, 3, 1900, 32 }, { 640, 2, 1600, 40 }, { 820, 1, 1400, 50 } };
@@ -208,7 +208,7 @@ inline std::shared_ptr<PIR> buildTailIR(int env, float size, int variant, double
     const double corner = E.cornerHz * jit(0.12);
     const size_t len0 = (size_t) (std::min(7.2, pre * 0.001 + maxRt * 1.02 + 0.05) * sr);
 
-    tailimpl::Echo ech[8];
+    tailimpl::Echo ech[16];
     const int ne = tailimpl::echoTable(env, ech);
     double lastEnd = 0;
     for (int i = 0; i < ne; ++i) lastEnd = std::max(lastEnd, (pre + ech[i].ms * ts) * 0.001 * sr + ech[i].smear * 0.001 * sr * 7.0);
@@ -216,6 +216,23 @@ inline std::shared_ptr<PIR> buildTailIR(int env, float size, int variant, double
 
     std::vector<double> dL, dR;
     tailimpl::diffuse(len, sr, pre, E.riseMs, rt, band, corner, (uint64_t) (variant * 31337 + env * 7001 + 5 + micro * 4093), dL, dR);
+    if (env == 0 || env == 1) // outdoors the roll is not even: it comes in lumps (ground, hills, trees), like distant thunder
+    {
+        Rng rr((uint64_t) (variant * 5011 + env * 977 + micro * 131 + 3));
+        const double depth = env == 0 ? 0.55 : 0.40, hz = env == 0 ? 3.5 : 7.0;
+        BQ lpc, lpl, lpr; lpc.set(0, hz, 0.7071, sr); lpl.set(0, hz, 0.7071, sr); lpr.set(0, hz, 0.7071, sr);
+        const double nrm = std::sqrt(2.0 * hz / (sr * 0.5)) ; (void) nrm;
+        std::vector<double> mc(len), ml(len), mrr(len);
+        double sc = 0, sl = 0, sr2 = 0;
+        for (size_t i = 0; i < len; ++i) { mc[i] = lpc.process(rr.gauss()); ml[i] = lpl.process(rr.gauss()); mrr[i] = lpr.process(rr.gauss()); sc += mc[i] * mc[i]; }
+        const double k = 1.0 / std::sqrt(std::max(1e-12, sc / (double) len)); (void) sl; (void) sr2;
+        for (size_t i = 0; i < len; ++i)
+        {
+            const double a = 0.8 * mc[i] * k + 0.45 * ml[i] * k, b = 0.8 * mc[i] * k + 0.45 * mrr[i] * k;
+            dL[i] *= std::exp(depth * std::max(-2.0, std::min(2.0, a))) / 1.2;
+            dR[i] *= std::exp(depth * std::max(-2.0, std::min(2.0, b))) / 1.2;
+        }
+    }
     std::vector<double> L(dL), R(dR);
     // the echoes; no two are evenly spaced, and with another variant they move a little
     double endMax = 0;
