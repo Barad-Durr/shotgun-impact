@@ -15,7 +15,7 @@ enum ParamIndex
 };
 
 // the extra controls every one of the five layers has
-enum FxField { fLow = 0, fHigh, fFreq, fGain, fDrive, fSolo, fMute, fEqOn, fDriveOn, NumFx };
+enum FxField { fLow = 0, fHigh, fFreq, fGain, fDrive, fSolo, fMute, fEqOn, fDriveOn, fOffset, NumFx };
 constexpr int NumParams = pFxBase + 5 * NumFx; // always follows the real number of fields
 constexpr int fxIndex(int layer, int field) { return pFxBase + layer * NumFx + field; }
 
@@ -36,12 +36,12 @@ inline const ParamDef* paramDefs()
             { "punch", "Punch", 0.50f },
             { "kick", "Kick", 0.50f },
             { "kickTune", "Kick Tune", 0.40f },
-            { "crack", "Crack", 0.40f },
+            { "crack", "Crack", 0.50f },
             { "crackBright", "Crack Bright", 0.50f },
             { "crackWidth", "Crack Width", 0.50f },
-            { "body", "Body", 0.40f },
+            { "body", "Body", 0.50f },
             { "bodyWidth", "Body Width", 0.50f },
-            { "tail", "Tail", 0.30f },
+            { "tail", "Tail", 0.40f },
             { "tailSize", "Tail Size", 0.50f },
             { "tailWidth", "Tail Width", 0.50f },
             { "distance", "Distance", 0.00f },
@@ -50,9 +50,9 @@ inline const ParamDef* paramDefs()
         };
         const char* lay[5] = { "punch", "kick", "crack", "body", "tail" };
         const char* layNice[5] = { "Punch", "Kick", "Crack", "Body", "Tail" };
-        const char* field[NumFx] = { "LowCut", "HighCut", "EqFreq", "EqGain", "Drive", "Solo", "Mute", "EqOn", "DriveOn" };
-        const char* fieldNice[NumFx] = { "Low Cut", "High Cut", "EQ Freq", "EQ Gain", "Drive", "Solo", "Mute", "EQ On", "Drive On" };
-        const float fdef[NumFx] = { 0.0f, 1.0f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f };
+        const char* field[NumFx] = { "LowCut", "HighCut", "EqFreq", "EqGain", "Drive", "Solo", "Mute", "EqOn", "DriveOn", "Offset" };
+        const char* fieldNice[NumFx] = { "Low Cut", "High Cut", "EQ Freq", "EQ Gain", "Drive", "Solo", "Mute", "EQ On", "Drive On", "Time" };
+        const float fdef[NumFx] = { 0.0f, 1.0f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.2f };
         keep.reserve((size_t) NumParams * 2);
         for (int i = 0; i < pFxBase; ++i) defs.push_back(first[i]);
         for (int l = 0; l < 5; ++l)

@@ -82,6 +82,7 @@ void ShotgunProcessor::fillParams(sgi::Params& p) const
         f.mute = raw[(size_t) fxIndex(ly, fMute)]->load() > 0.5f;
         f.eqOn = raw[(size_t) fxIndex(ly, fEqOn)]->load() > 0.5f;
         f.driveOn = raw[(size_t) fxIndex(ly, fDriveOn)]->load() > 0.5f;
+        f.offset = raw[(size_t) fxIndex(ly, fOffset)]->load();
     }
     p.tailEnv = tailEnv.load();
 }
@@ -338,4 +339,44 @@ bool ShotgunProcessor::exportLayerTo(int layer, const juce::File& target)
         return false;
     target.getParentDirectory().createDirectory();
     return sgi::writeWav24(target.getFullPathName().toStdString(), l, r, (int) std::lround(rate));
+}
+
+void ShotgunProcessor::startExportSet(int count, float variation, int what)
+{
+    if (setState.load() == 1) return; // already working
+    if (setThread.joinable()) setThread.join();
+    sgi::Params p;
+    fillParams(p);
+    std::array<std::shared_ptr<const sgi::Sample>, sgi::NumLayers> samples;
+    {
+        const juce::SpinLock::ScopedLockType lock(sampleLock);
+        for (int ly = 0; ly < sgi::NumLayers; ++ly) samples[(size_t) ly] = pendingSample[(size_t) ly];
+    }
+    const double rate = hostRate > 8000.0 ? hostRate : 48000.0;
+    juce::File dir = getExportFolder();
+    dir.createDirectory();
+    juce::String token = what == sgi::kSetFull ? "Shot" : what == sgi::kSetLayers ? "Layers" : what == sgi::kSetBoth ? "All"
+                         : juce::String(sgi::layerNameOf(what - sgi::kSetOne));
+    const bool placeMatters = what < sgi::kSetOne || what == sgi::kSetOne + sgi::LTail;
+    const juce::String base = juce::String("ShotgunImpact_") + token + (placeMatters ? juce::String("_") + sgi::envName(p.tailEnv) : juce::String());
+    juce::File folder = dir.getChildFile(base);
+    for (int i = 2; folder.exists() && i < 1000; ++i)
+        folder = dir.getChildFile(base + "_" + juce::String(i));
+    setDone = 0; setTotal = 0; setFiles = 0; setState = 1;
+    setThread = std::thread([this, p, samples, rate, folder, count, variation, what]()
+    {
+        std::shared_ptr<const sgi::Sample> sm[sgi::NumLayers];
+        for (int ly = 0; ly < sgi::NumLayers; ++ly) sm[ly] = samples[(size_t) ly];
+        folder.createDirectory();
+        int rateInt = (int) std::lround(rate);
+        const int written = sgi::renderSet(p, sm, rate, count, variation, what,
+            [&](const std::string& name, const std::vector<float>& l, const std::vector<float>& r)
+            {
+                return sgi::writeWav24(folder.getChildFile(juce::String(name) + ".wav").getFullPathName().toStdString(), l, r, rateInt);
+            },
+            [this](int done, int total) { setDone = done; setTotal = total; });
+        { const juce::ScopedLock l(setLock); setText = folder.getFullPathName(); }
+        setFiles = written;
+        setState = written > 0 ? 2 : 3;
+    });
 }

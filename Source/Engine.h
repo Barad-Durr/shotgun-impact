@@ -8,13 +8,19 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <thread>
+#include <chrono>
 #include <vector>
+#include "Synth.h"
+#include "TailIR.h"
 
 namespace sgi
 {
 constexpr float kPi = 3.14159265358979f;
 enum Layer { LPunch = 0, LKick, LCrack, LBody, LTail, NumLayers };
-constexpr int kNumEnv = 8;
+inline const char* layerNameOf(int ly) { static const char* n[5] = { "Punch", "Kick", "Crack", "Body", "Tail" }; return n[ly < 0 ? 0 : ly > 4 ? 4 : ly]; }
+
 inline const char* envName(int i)
 {
     static const char* n[kNumEnv] = { "FIELD", "FOREST", "STREET", "ROOM", "HALL", "HANGAR", "TUNNEL", "CAVE" };
@@ -27,6 +33,8 @@ inline float lowHz(float x) { return 20.0f * std::pow(100.0f, x); }     // 20 Hz
 inline float highHz(float x) { return 200.0f * std::pow(100.0f, x); }   // 200 Hz ... 20 kHz
 inline float bellHz(float x) { return 40.0f * std::pow(400.0f, x); }    // 40 Hz ... 16 kHz
 inline float bellDb(float x) { return (x - 0.5f) * 36.0f; }             // -18 ... +18 dB
+constexpr float kEarlyMs = 4.0f;                                         // a layer may start up to this much before the shot
+inline float offsetMs(float x) { return -kEarlyMs + 20.0f * x; }          // -4 ... +16 ms (x = 0.2 is zero)
 constexpr float kBellQ = 1.0f, kCutQ = 0.7071f;
 } // namespace fxmap
 constexpr int kBins = 400; // result screen: 400 bins x 4 ms = 1.6 s
@@ -39,22 +47,27 @@ struct Sample // a loaded user sound, already at the host sample rate, normalise
     int size() const { return (int) l.size(); }
 };
 
+constexpr int kExportAll = 99;
+
 struct Params
 {
     float punch = 0.5f, kick = 0.5f, kickTune = 0.4f;
-    float crack = 0.4f, crackBright = 0.5f, crackWidth = 0.5f;
-    float body = 0.4f, bodyWidth = 0.5f;
-    float tail = 0.3f, tailSize = 0.5f, tailWidth = 0.5f;
+    float crack = 0.5f, crackBright = 0.5f, crackWidth = 0.5f;
+    float body = 0.5f, bodyWidth = 0.5f;
+    float tail = 0.4f, tailSize = 0.5f, tailWidth = 0.5f;
     float distance = 0.0f, glue = 0.3f, mix = 1.0f;
     struct LayerFx // what every layer gets after it is made: drive, then low cut, one bell, high cut
     {
         float low = 0.0f, high = 1.0f, freq = 0.5f, gain = 0.5f, drive = 0.0f; // 0..1, see fxmap
         bool solo = false, mute = false;
         bool eqOn = true, driveOn = true; // switches: the EQ and the DRIVE can be taken out of the chain
+        float offset = 0.2f;              // when the layer starts, compared with the shot (see fxmap::offsetMs)
     } fx[NumLayers];
     int var[NumLayers] = { 0, 0, 0, 0, 0 }; // which synth variant each layer uses (0 = the first one)
     int tailEnv = 0;                        // where the shot happens (see kEnvName)
-    int exportLayer = -1;                   // >= 0: output only this one layer (used to save it as a WAV file)
+    int exportLayer = -1;                   // 0..4: output only this one layer; kExportAll: all made layers, no shot (used to save WAVs)
+    int micro = 0; float microAmt = 0.0f;   // export only: copy number and how different the copies are (0 = the sound as it is)
+    float trimDb[NumLayers] = { 0, 0, 0, 0, 0 }; // export only: small level differences between copies
 };
 
 namespace dsp
@@ -158,157 +171,20 @@ struct DelayLine
     }
 };
 
-struct EnvPreset
-{
-    float t60a, t60b;       // decay time at SIZE 0 / 1 (seconds)
-    float lenA, lenB;       // scale of the delay lines
-    float dampA, dampB;     // high-frequency damping (Hz)
-    float preA, preB;       // gap before the reflections start (ms)
-    float erGain;           // how loud the separate reflections are
-    float erA, erB;         // time scale of the separate reflections
-    float outGain;
-    int nEr;
-    float er[6];            // reflection times (ms)
-};
-
-inline const EnvPreset& envPreset(int i)
-{
-    static const EnvPreset p[kNumEnv] = {
-        /* FIELD  */ { 0.25f, 0.9f, 1.2f, 2.4f, 3500, 1800, 18, 70, 0.35f, 0.7f, 1.8f, 0.55f, 3, { 95, 160, 230, 0, 0, 0 } },
-        /* FOREST */ { 0.5f, 1.7f, 0.8f, 1.5f, 2600, 1300, 6, 22, 0.5f, 0.8f, 1.5f, 0.8f, 6, { 11, 17, 26, 38, 52, 71 } },
-        /* STREET */ { 0.6f, 2.0f, 0.8f, 1.8f, 5500, 3500, 12, 45, 0.75f, 0.6f, 1.8f, 0.9f, 4, { 38, 76, 118, 160, 0, 0 } },
-        /* ROOM   */ { 0.18f, 0.7f, 0.3f, 0.7f, 6500, 4500, 1, 6, 0.8f, 0.7f, 1.4f, 1.0f, 6, { 4.5f, 7.5f, 11, 15, 21, 29 } },
-        /* HALL   */ { 1.1f, 3.2f, 1.2f, 2.3f, 5500, 3000, 14, 32, 0.6f, 0.8f, 1.5f, 1.0f, 6, { 23, 37, 52, 70, 93, 121 } },
-        /* HANGAR */ { 1.8f, 5.0f, 1.8f, 2.6f, 7500, 4500, 18, 42, 0.85f, 0.8f, 1.4f, 1.0f, 4, { 47, 83, 121, 167, 0, 0 } },
-        /* TUNNEL */ { 1.4f, 3.8f, 1.4f, 2.6f, 6000, 3500, 8, 26, 1.0f, 0.7f, 1.5f, 0.95f, 6, { 40, 80, 120, 160, 200, 240 } },
-        /* CAVE   */ { 2.4f, 6.5f, 1.8f, 2.6f, 3600, 1800, 22, 60, 0.6f, 0.8f, 1.5f, 0.9f, 5, { 35, 62, 97, 141, 189, 0 } },
-    };
-    return p[i < 0 ? 0 : (i >= kNumEnv ? kNumEnv - 1 : i)];
-}
-
-// 8-line feedback delay network + separate early reflections. One place (environment), its size
-// and a "variant" number (a different set of reflections of the same place).
-struct Reverb
-{
-    static constexpr int N = 8;
-    DelayLine dl[N], pre, ap1, ap2;
-    OnePole damp[N];
-    float g[N] = {};
-    float sgn[N] = { 1, -1, 1, 1, -1, 1, -1, -1 };
-    float sr = 48000;
-    const float lensMs[N] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.9f, 61.3f, 67.7f, 73.1f };
-    float lenCur[N] = {}, lenTgt[N] = {}, lenJit[N] = {};
-    float preCur = 0, preTgt = 0;
-    float erCur[6] = {}, erTgt[6] = {}, erJit[6] = {}, erGn[6] = {}, erPan[6] = {};
-    float t60 = 1.0f, dampHz = 6000.0f, erGainNow = 0.5f, outGain = 1.0f;
-    int curEnv = -1, curVar = -1, nEr = 0, maxLen = 0, tick = 0;
-
-    void prepare(float sampleRate)
-    {
-        sr = sampleRate;
-        maxLen = (int) (0.26f * sr);
-        for (auto& d : dl) d.resize(maxLen + 4);
-        pre.resize((int) (0.7f * sr));
-        ap1.resize((int) (0.0053f * sr) + 2);
-        ap2.resize((int) (0.0079f * sr) + 2);
-        for (auto& d : damp) { d = OnePole(); d.setFc(6000.0f, sr); }
-        curEnv = curVar = -1;
-        setup(0, 0.5f, 0, true);
-        refresh();
-    }
-
-    static float hashf(uint32_t& s) { s = s * 1664525u + 1013904223u; return (float) (s >> 8) * (1.0f / 8388608.0f) - 1.0f; }
-
-    void setup(int env, float size, int variant, bool snap = false)
-    {
-        const EnvPreset& P = envPreset(env);
-        if (env != curEnv || variant != curVar)
-        {
-            curEnv = env; curVar = variant;
-            uint32_t s = (uint32_t) (variant * 2654435761u) + (uint32_t) env * 97531u + 12345u;
-            const bool plain = variant == 0;
-            for (int i = 0; i < N; ++i) { lenJit[i] = plain ? 1.0f : 1.0f + 0.14f * hashf(s); sgn[i] = plain ? (i == 0 || i == 2 || i == 3 || i == 5 ? 1.0f : -1.0f) : (hashf(s) > 0 ? 1.0f : -1.0f); }
-            for (int k = 0; k < 6; ++k)
-            {
-                erJit[k] = plain ? 1.0f : 1.0f + 0.18f * hashf(s);
-                erGn[k] = plain ? 1.0f : 1.0f + 0.3f * hashf(s);
-                erPan[k] = plain ? ((k & 1) ? 0.6f : -0.6f) : 0.9f * hashf(s);
-            }
-        }
-        const float z = clampf(size, 0.0f, 1.0f);
-        auto lerp = [z](float a, float b) { return a + (b - a) * z; };
-        t60 = lerp(P.t60a, P.t60b);
-        dampHz = lerp(P.dampA, P.dampB);
-        erGainNow = P.erGain;
-        outGain = P.outGain;
-        nEr = P.nEr;
-        const float ls = lerp(P.lenA, P.lenB), es = lerp(P.erA, P.erB);
-        for (int i = 0; i < N; ++i)
-            lenTgt[i] = clampf(lensMs[i] * 0.001f * sr * ls * lenJit[i], 16.0f, (float) (maxLen - 4));
-        preTgt = lerp(P.preA, P.preB) * 0.001f * sr;
-        for (int k = 0; k < nEr; ++k)
-            erTgt[k] = clampf(P.er[k] * 0.001f * sr * es * erJit[k], 8.0f, (float) pre.buf.size() - 8.0f);
-        if (snap)
-        {
-            for (int i = 0; i < N; ++i) lenCur[i] = lenTgt[i];
-            preCur = preTgt;
-            for (int k = 0; k < 6; ++k) erCur[k] = erTgt[k];
-        }
-    }
-
-    void refresh() // decay gains follow the (gliding) line lengths
-    {
-        for (int i = 0; i < N; ++i)
-        {
-            g[i] = std::pow(10.0f, -3.0f * (lenCur[i] / sr) / std::max(0.05f, t60));
-            damp[i].setFc(dampHz, sr);
-        }
-    }
-
-    void clear()
-    {
-        for (auto& d : dl) d.clear();
-        pre.clear(); ap1.clear(); ap2.clear();
-        for (auto& d : damp) d.z = 0;
-    }
-
-    void process(float in, float& outL, float& outR)
-    {
-        if ((++tick & 63) == 0) refresh();
-        const float k = 0.0004f;
-        for (int i = 0; i < N; ++i) lenCur[i] += k * (lenTgt[i] - lenCur[i]);
-        preCur += k * (preTgt - preCur);
-        for (int e = 0; e < nEr; ++e) erCur[e] += k * (erTgt[e] - erCur[e]);
-
-        pre.write(in);
-        float x = pre.tap(std::max(1.0f, preCur)) * 0.5f;
-        {
-            const float o = ap1.read(); const float v = x + 0.6f * o; ap1.write(v); x = o - 0.6f * v;
-        }
-        {
-            const float o = ap2.read(); const float v = x + 0.6f * o; ap2.write(v); x = o - 0.6f * v;
-        }
-        float y[N], f[N];
-        for (int i = 0; i < N; ++i) { y[i] = dl[i].tap(lenCur[i]); f[i] = damp[i].lp(y[i]) * g[i]; }
-        for (int h = 1; h < N; h <<= 1)
-            for (int i = 0; i < N; i += h << 1)
-                for (int j = i; j < i + h; ++j) { const float a = f[j], b = f[j + h]; f[j] = a + b; f[j + h] = a - b; }
-        const float sc = 0.35355339f;
-        for (int i = 0; i < N; ++i) dl[i].write(x * sgn[i] * 0.35f + f[i] * sc);
-        float oL = (y[0] - y[1] + y[2] - y[3] + y[4] - y[5] + y[6] - y[7]) * 0.35f;
-        float oR = (y[0] + y[1] - y[2] - y[3] + y[4] + y[5] - y[6] - y[7]) * 0.35f;
-        // separate reflections (walls, trees, buildings), spread over left and right
-        float eL = 0, eR = 0;
-        for (int e = 0; e < nEr; ++e)
-        {
-            const float v = pre.tap(erCur[e]) * erGn[e] * (1.0f / (1.0f + 0.35f * (float) e)) * ((e & 2) ? -1.0f : 1.0f);
-            eL += v * (1.0f - erPan[e]) * 0.5f; eR += v * (1.0f + erPan[e]) * 0.5f;
-        }
-        outL = (oL * 1.5f + eL * erGainNow * 0.8f) * outGain;
-        outR = (oR * 1.5f + eR * erGainNow * 0.8f) * outGain;
-    }
-};
 } // namespace dsp
+
+// How loud a layer is for a given knob position, relative to the peak of the shot (in dB, so that equal knob steps are
+// equal loudness steps). The top of the knob is a little under the shot, the middle is clearly below it.
+inline float layerGain(int ly, float a)
+{
+    static const float maxDb[NumLayers] = { -4.0f, -5.0f, -3.0f, -4.0f, -2.0f };
+    if (a < 0.002f) return 0.0f;
+    const float t = 1.0f - std::min(1.0f, a);
+    const float db = maxDb[ly] - 30.0f * std::pow(t, 1.4f);
+    float g = std::pow(10.0f, db / 20.0f);
+    if (a < 0.06f) g *= a / 0.06f; // the bottom of the knob fades to silence
+    return g;
+}
 
 class Engine
 {
@@ -318,39 +194,53 @@ public:
     std::atomic<int> shotCount { 0 };
     std::atomic<float> grDb { 0.0f };
 
-    Engine() { for (auto& b : bins) for (auto& v : b) v.store(0.0f, std::memory_order_relaxed); }
-
-    void prepare(double sampleRate)
+    Engine()
     {
+        for (auto& b : bins) for (auto& v : b) v.store(0.0f, std::memory_order_relaxed);
+        for (auto& v : rVar) v.store(0);
+    }
+
+    ~Engine() { stopBuilder(); }
+
+    void prepare(double sampleRate, bool startThread = true)
+    {
+        stopBuilder();
         sr = (float) sampleRate;
         LA = std::max(16, (int) std::lround(0.005 * sampleRate));
         limLA = std::max(8, (int) std::lround(0.0015 * sampleRate));
-        const int dryLen = LA + limLA + 4;
+        E = std::max(8, (int) std::lround((double) fxmap::kEarlyMs * 0.001 * sampleRate));
+        const int dryLen = LA + E + limLA + 4;
         for (int c = 0; c < 2; ++c)
         {
-            shotD[c].resize(LA + 2);
+            shotD[c].resize(LA + E + 2);
             dryD[c].resize(dryLen);
             distD[c].resize((int) (0.36f * sr) + 8);
             apA[c].resize((int) (0.0073f * sr) + 2);
             apB[c].resize((int) (0.0119f * sr) + 2);
         }
+        tailFeedD.resize((int) (0.022 * sampleRate) + 8);
         lpShot.assign((size_t) LA, 0.0f);
         tgtRing.assign((size_t) limLA + 1, 1.0f);
         avgRing.assign((size_t) limLA + 1, 1.0f);
         limDelay[0].resize(limLA + 2);
         limDelay[1].resize(limLA + 2);
-        reverb.prepare(sr);
+        prepareTail();
         binLen = std::max(1, (int) std::lround(0.004 * sampleRate));
         holdDecay = std::exp(-1.0f / (0.04f * sr));
         lastDecay = std::exp(-1.0f / (0.5f * sr));
         fastHist.assign((size_t) std::max(8, (int) std::lround(0.002 * sampleRate)), 0.0f);
         reset();
+        for (auto& v : bVar) v = -1;
+        bTune = bBright = bEnv = bSize = bTVar = bMicro = bMicroAmt = -1;
+        for (auto& x : syn) x.reset();
+        curIR.reset();
+        if (startThread) startBuilder();
     }
 
     void reset()
     {
         for (int c = 0; c < 2; ++c) { shotD[c].clear(); dryD[c].clear(); distD[c].clear(); apA[c].clear(); apB[c].clear(); limDelay[c].clear(); }
-        reverb.clear();
+        for (auto& c : conv) { c.active = false; c.feeding = false; }
         for (auto& l : voices) for (auto& v : l) v.on = false;
         fastEnv = slowEnv = 0; lockout = 0; pending = false; holdLvl = 0; lastPk = 0; std::fill(fastHist.begin(), fastHist.end(), 0.0f); fhPos = 0;
         std::fill(tgtRing.begin(), tgtRing.end(), 1.0f);
@@ -359,12 +249,13 @@ public:
         envC = 0; compG = 1; recActive = false;
         for (auto& f : fxs) { for (int c = 0; c < 2; ++c) { f.hp[c].clear(); f.bell[c].clear(); f.lp[c].clear(); } f.gate = 1; f.hpOn = f.bellOn = f.lpOn = false; }
         shotGate = 1.0f;
+        tailFeedD.clear(); tdSm = (float) E;
         tsFast = tsSlow = 0; distLp[0] = distLp[1] = distLp[2] = distLp[3] = 0; dlySm = 0;
         for (auto& d : dec) d.clear();
         lpDet = dsp::OnePole(); lpDet.setFc(180.0f, sr);
     }
 
-    int latency() const { return LA + limLA; }
+    int latency() const { return LA + E + limLA; }
 
     // Sounds loaded by the user. nullptr = use the built-in synth for that layer.
     void setSample(int layer, std::shared_ptr<const Sample> s) { smp[layer] = std::move(s); }
@@ -372,6 +263,8 @@ public:
 
     void process(float* L, float* R, int n, const Params& p)
     {
+        request(p);
+        adoptPublished();
         for (int i = 0; i < n; ++i)
         {
             const float inL = L[i], inR = R[i];
@@ -404,8 +297,8 @@ public:
             // ---- the shot, delayed by the look-ahead ----
             shotD[0].write(inL); shotD[1].write(inR);
             dryD[0].write(inL); dryD[1].write(inR);
-            float sL = shotD[0].tap((float) (LA + 1)), sR = shotD[1].tap((float) (LA + 1));
-            const float dryL = dryD[0].tap((float) (LA + limLA + 1)), dryR = dryD[1].tap((float) (LA + limLA + 1));
+            float sL = shotD[0].tap((float) (LA + E + 1)), sR = shotD[1].tap((float) (LA + E + 1));
+            const float dryL = dryD[0].tap((float) (LA + E + limLA + 1)), dryR = dryD[1].tap((float) (LA + E + limLA + 1));
 
             // smoothed controls
             sDist += 0.0015f * (p.distance - sDist);
@@ -432,18 +325,28 @@ public:
             float lay[NumLayers][2] = {};
             for (int ly = 0; ly < LTail; ++ly)
                 for (auto& v : voices[ly])
-                    if (v.on) { float vl = 0, vr = 0; renderVoice(v, ly, vl, vr); lay[ly][0] += vl; lay[ly][1] += vr; }
-            // tail: user sound, or the built-in reverb fed by the shot
+                    if (v.on) { if (v.wait > 0) { --v.wait; continue; } float vl = 0, vr = 0; renderVoice(v, ly, vl, vr); lay[ly][0] += vl; lay[ly][1] += vr; }
+            // tail: the user's sound, or the built-in one: the shot run through the impulse response of the chosen place
             float tl = 0, tr = 0;
             for (auto& v : voices[LTail])
-                if (v.on) { float vl = 0, vr = 0; renderVoice(v, LTail, vl, vr); tl += vl; tr += vr; }
+                if (v.on) { if (v.wait > 0) { --v.wait; continue; } float vl = 0, vr = 0; renderVoice(v, LTail, vl, vr); tl += vl; tr += vr; }
             if (!smp[LTail])
             {
-                if ((++envTick & 31) == 1) reverb.setup(p.tailEnv, p.tailSize, p.var[LTail]);
-                float rl = 0, rr = 0;
-                reverb.process(0.5f * (sL + sR), rl, rr);
-                const float gT = p.tail * 3.5f;
-                tl = rl * gT; tr = rr * gT;
+                float cl = 0, cr = 0;
+                // the shot goes into the response later or earlier, as the TIME knob of TAIL says (smooth, no clicks)
+                tailFeedD.write(m);
+                tdSm += 0.0004f * (offToSamples(p.fx[LTail].offset) + (float) E - tdSm);
+                const float mf = tailFeedD.tap(1.0f + std::max(0.0f, tdSm));
+                for (auto& c : conv)
+                {
+                    if (!c.active) continue;
+                    float ol = 0, orr = 0;
+                    c.pc.process(c.feeding ? mf : 0.0f, ol, orr);
+                    cl += ol; cr += orr;
+                    if (!c.feeding && ++c.retireAge > c.pc.irLength() + 8 * kBlkB) c.active = false;
+                }
+                const float gT = layerGain(LTail, p.tail) * kTailCal * std::pow(10.0f, p.trimDb[LTail] / 20.0f);
+                tl += cl * gT; tr += cr * gT;
             }
             lay[LTail][0] = tl; lay[LTail][1] = tr;
 
@@ -490,6 +393,7 @@ public:
             float dL = sL, dR = sR;
             for (int k = 0; k < NumLayers; ++k) { dL += lay[k][0]; dR += lay[k][1]; }
             if (p.exportLayer >= 0 && p.exportLayer < NumLayers) { dL = lay[p.exportLayer][0]; dR = lay[p.exportLayer][1]; }
+            else if (p.exportLayer == kExportAll) { dL = dR = 0.0f; for (int k = 0; k < NumLayers; ++k) { dL += lay[k][0]; dR += lay[k][1]; } }
             float wL = dL, wR = dR, tL = lay[LTail][0], tR = lay[LTail][1];
             distance(wL, wR, tL, tR, sDist);
 
@@ -502,22 +406,21 @@ public:
     }
 
 private:
-    struct Voice
+    struct Voice // one playing sound (a made one from the bank, or the user's own)
     {
-        bool on = false;
-        int age = 0, life = 0;
-        float amp = 1, sign = 1, f0 = 50, tau = 0.08f, phase = 0, bright = 0.5f, rate = 1, fadeTau = 0;
-        float k[6] = { 1, 1, 1, 1, 1, 1 }; // per-variant shape of the built-in sounds
+        bool on = false, user = false;
+        int age = 0, wait = 0; // wait: samples to go before it starts (the TIME knob of its layer)
+        float amp = 1, sign = 1, bright = 0.5f, rate = 1, fadeTau = 0;
         double pos = 0;
-        dsp::Biquad bq[6];
-        float dcx[2] = { 0, 0 }, dcy[2] = { 0, 0 }; // removes any DC / sub-bass drift from the short synth bursts
-        dsp::Rng rng;
         std::shared_ptr<const Sample> s;
         float tiltZ[2] = { 0, 0 };
-        dsp::Decorrelator dc;
     };
 
     float sr = 48000;
+    int E = 192;          // samples a layer can start before the shot (the shot is held back by this much)
+    dsp::DelayLine tailFeedD;
+    float tdSm = 192;
+    float offToSamples(float x) const { return fxmap::offsetMs(x) * 0.001f * sr; }
     int LA = 240, limLA = 72, binLen = 192;
     // detector
     float fastEnv = 0, slowEnv = 0, relF = 0.9985f, atS = 0.0004f, relS = 0.0006f;
@@ -531,7 +434,6 @@ private:
     dsp::OnePole lpDet;
     // delays
     dsp::DelayLine shotD[2], dryD[2], distD[2], apA[2], apB[2], limDelay[2];
-    dsp::Reverb reverb;
     // voices
     std::array<std::array<Voice, 6>, NumLayers> voices;
     std::shared_ptr<const Sample> smp[NumLayers];
@@ -539,7 +441,6 @@ private:
     dsp::Decorrelator dec[3];
     float sDist = 0, sGlue = 0.3f, sMix = 1, sWc = 0.5f, sWb = 0.5f, sWt = 0.5f;
     float tsFast = 0, tsSlow = 0;
-    int envTick = 0;
     struct FxState
     {
         dsp::Biquad hp[2], bell[2], lp[2];
@@ -637,196 +538,65 @@ private:
         shotCount.fetch_add(1, std::memory_order_relaxed);
 
         const float amts[NumLayers] = { p.punch, p.kick, p.crack, p.body, p.tail };
-        const float gains[NumLayers] = { 1.0f, 1.0f, 0.35f, 1.0f, 1.0f };
         for (int ly = 0; ly < NumLayers; ++ly)
         {
-            if (amts[ly] < 0.002f) continue;
-            if (ly == LTail && !smp[LTail]) continue; // the built-in tail is a reverb, not a voice
+            const float g = layerGain(ly, amts[ly]) * std::pow(10.0f, p.trimDb[ly] / 20.0f);
+            if (g <= 0.0f) continue;
+            if (ly == LTail && !smp[LTail]) continue; // the built-in tail is the convolution, not a voice
+            const std::shared_ptr<const Sample> s = smp[ly] ? smp[ly] : syn[ly];
+            if (!s) continue; // the made sound is not ready yet
             Voice* v = allocVoice(ly);
             *v = Voice();
             v->on = true; v->age = 0;
-            v->amp = ref * amts[ly] * gains[ly];
+            v->wait = std::max(0, (int) std::lround(offToSamples(p.fx[ly].offset)) + E);
+            v->user = smp[ly] != nullptr;
+            v->amp = ref * g;
             v->bright = p.crackBright;
-            v->rng.s = (uint32_t) (seedRng.next() * 1e6f) + 12345u + (uint32_t) ly * 777u;
-            if (smp[ly])
+            v->s = s;
+            v->pos = (double) s->onset;
+            float rate = 1.0f;
+            if (v->user && ly == LKick) rate = std::pow(2.0f, p.kickTune - 0.5f); // the made kick is already tuned
+            v->rate = rate;
+            v->fadeTau = ly == LTail ? (0.25f + p.tailSize * 3.0f) : 0.0f;
+            if (ly == LKick || ly == LBody)
             {
-                v->s = smp[ly];
-                v->pos = (double) smp[ly]->onset;
-                float rate = 1.0f;
-                if (ly == LKick || ly == LBody) rate = std::pow(2.0f, (p.kickTune - 0.5f) * (ly == LKick ? 1.0f : 0.0f));
-                v->rate = rate;
-                v->fadeTau = ly == LTail ? (0.25f + p.tailSize * 3.0f) : 0.0f;
-                v->life = 1 << 30;
-                if (ly == LKick || ly == LBody)
+                std::vector<float> ref2((size_t) LA);
+                for (int i = 0; i < LA; ++i)
                 {
-                    std::vector<float> ref2((size_t) LA);
-                    for (int i = 0; i < LA; ++i)
-                    {
-                        const int idx = smp[ly]->onset + i;
-                        ref2[(size_t) i] = idx < smp[ly]->size() ? smp[ly]->l[(size_t) idx] : 0.0f;
-                    }
-                    // the sample's own low part is what has to agree with the shot
-                    dsp::OnePole lp; lp.setFc(180.0f, sr);
-                    for (auto& x : ref2) x = lp.lp(x);
-                    v->sign = polarity(ref2);
+                    const int idx = s->onset + i;
+                    ref2[(size_t) i] = idx < s->size() ? s->l[(size_t) idx] : 0.0f;
                 }
-                continue;
-            }
-            // every variant number gives a different, repeatable sound (0 = the plain one)
-            const int var = p.var[ly];
-            dsp::Rng vr; vr.s = (uint32_t) (var * 2654435761u) + (uint32_t) (ly + 1) * 40503u + 777u;
-            vr.next(); vr.next();
-            auto jit = [&](float a) { return var == 0 ? 1.0f : 1.0f + a * vr.next(); };
-            switch (ly)
-            {
-                case LPunch:
-                {
-                    v->k[0] = jit(0.7f);   // band of the click
-                    v->k[1] = jit(0.8f);   // click length
-                    v->k[2] = jit(0.6f);   // thump length
-                    v->k[3] = jit(0.5f);   // thump pitch
-                    v->k[4] = jit(0.8f);   // how much thump
-                    v->k[5] = jit(0.4f);   // click level
-                    v->life = (int) (0.12f * sr);
-                    v->bq[0].set(2, 2800.0f * v->k[0], 0.8f * jit(0.3f), sr);
-                    break;
-                }
-                case LKick:
-                {
-                    v->k[0] = jit(0.4f);   // depth of the pitch drop
-                    v->k[1] = jit(0.4f);   // speed of the drop
-                    v->k[2] = jit(0.4f);   // drive
-                    v->f0 = 40.0f * std::pow(2.0f, p.kickTune) * jit(0.22f);
-                    v->tau = (0.11f - 0.05f * p.kickTune) * jit(0.35f);
-                    v->life = (int) (v->tau * 6.0f * sr);
-                    std::vector<float> ref2((size_t) LA);
-                    float ph = 0;
-                    for (int i = 0; i < LA; ++i)
-                    {
-                        const float f = v->f0 * (1.0f + 2.2f * v->k[0] * std::exp(-(float) i / (0.014f * v->k[1] * sr)));
-                        ph += 2.0f * kPi * f / sr;
-                        ref2[(size_t) i] = std::sin(ph);
-                    }
-                    v->sign = polarity(ref2);
-                    break;
-                }
-                case LCrack:
-                {
-                    v->k[0] = jit(0.6f);   // spike size
-                    v->k[1] = jit(0.8f);   // spike length
-                    const float fc = (1800.0f + p.crackBright * 8200.0f) * jit(0.35f);
-                    v->tau = 0.0065f * (1.3f - p.crackBright) * jit(0.5f);
-                    v->life = (int) (v->tau * 7.0f * sr);
-                    const float q = 0.7f * jit(0.5f);
-                    v->bq[0].set(1, fc, q, sr); v->bq[1].set(1, fc, q, sr);
-                    const float lpf = std::min(0.45f * sr, std::max(4500.0f, fc * 1.6f)); // a real crack does not hiss up to Nyquist
-                    v->bq[4].set(0, lpf, 0.7071f, sr); v->bq[5].set(0, lpf, 0.7071f, sr);
-                    // a short ringing note inside the crack: different pitch and amount for every variant
-                    v->k[2] = var == 0 ? 0.0f : 0.5f + 0.5f * (1.0f + vr.next());
-                    const float rf = 2500.0f + 5500.0f * (0.5f + 0.5f * vr.next());
-                    v->bq[2].set(2, rf, 5.0f, sr); v->bq[3].set(2, rf, 5.0f, sr);
-                    break;
-                }
-                case LBody:
-                {
-                    v->k[0] = jit(0.4f);   // thump decay
-                    v->k[1] = jit(0.5f);   // pitch drop
-                    v->k[2] = jit(0.2f);   // noise level
-                    v->tau = 0.07f * jit(0.4f);
-                    v->life = (int) (v->tau * 6.0f * sr);
-                    v->f0 = 150.0f * jit(0.3f);
-                    const float bc = 320.0f * jit(0.3f);
-                    v->bq[0].set(2, bc, 0.7f, sr); v->bq[1].set(2, bc, 0.7f, sr);
-                    std::vector<float> ref2((size_t) LA);
-                    float ph = 0;
-                    for (int i = 0; i < LA; ++i) { ph += 2.0f * kPi * (v->f0 + 40.0f * v->k[1] * std::exp(-(float) i / (0.01f * sr))) / sr; ref2[(size_t) i] = std::sin(ph); }
-                    v->sign = polarity(ref2);
-                    break;
-                }
-                default: break;
+                // the low part of the sound is what has to agree with the shot
+                dsp::OnePole lp; lp.setFc(180.0f, sr);
+                for (auto& x : ref2) x = lp.lp(x);
+                v->sign = polarity(ref2);
             }
         }
-    }
-
-    float dcBlock(Voice& v, int ch, float x) const
-    {
-        const float R = 1.0f - 2.0f * kPi * 30.0f / sr;
-        const float y = x - v.dcx[ch] + R * v.dcy[ch];
-        v.dcx[ch] = x; v.dcy[ch] = y;
-        return y;
     }
 
     void renderVoice(Voice& v, int layer, float& outL, float& outR)
     {
         const float t = (float) v.age / sr;
-        float l = 0, r = 0;
-        if (v.s)
+        const Sample& S = *v.s;
+        const int i0 = (int) v.pos;
+        if (i0 + 1 >= S.size()) { v.on = false; outL = outR = 0.0f; return; }
+        const float f = (float) (v.pos - (double) i0);
+        float l = S.l[(size_t) i0] * (1 - f) + S.l[(size_t) i0 + 1] * f;
+        float r = S.stereo ? S.r[(size_t) i0] * (1 - f) + S.r[(size_t) i0 + 1] * f : l;
+        if (layer == LCrack && v.user) // BRIGHT tilts the user's sound: left = softer, right = brighter
         {
-            const Sample& S = *v.s;
-            const int i0 = (int) v.pos;
-            if (i0 + 1 >= S.size()) { v.on = false; return; }
-            const float f = (float) (v.pos - (double) i0);
-            l = S.l[(size_t) i0] * (1 - f) + S.l[(size_t) i0 + 1] * f;
-            r = S.stereo ? S.r[(size_t) i0] * (1 - f) + S.r[(size_t) i0 + 1] * f : l;
-            if (layer == LCrack) // BRIGHT tilts the sound: left = softer, right = brighter
-            {
-                const float tl = (v.bright - 0.5f) * 1.6f;
-                const float a = 1.0f - std::exp(-2.0f * kPi * 3000.0f / sr);
-                v.tiltZ[0] += a * (l - v.tiltZ[0]); v.tiltZ[1] += a * (r - v.tiltZ[1]);
-                l = v.tiltZ[0] * (1 - tl) + (l - v.tiltZ[0]) * (1 + tl);
-                r = v.tiltZ[1] * (1 - tl) + (r - v.tiltZ[1]) * (1 + tl);
-            }
-            float env = 1.0f;
-            if (v.fadeTau > 0) env = std::exp(-t / v.fadeTau);
-            else if (S.size() - i0 < 256) env = (float) (S.size() - i0) / 256.0f;
-            l *= v.amp * v.sign * env; r *= v.amp * v.sign * env;
-            v.pos += (double) v.rate;
-            if (v.fadeTau > 0 && env < 0.0005f) v.on = false;
+            const float tl = (v.bright - 0.5f) * 1.6f;
+            const float a = 1.0f - std::exp(-2.0f * kPi * 3000.0f / sr);
+            v.tiltZ[0] += a * (l - v.tiltZ[0]); v.tiltZ[1] += a * (r - v.tiltZ[1]);
+            l = v.tiltZ[0] * (1 - tl) + (l - v.tiltZ[0]) * (1 + tl);
+            r = v.tiltZ[1] * (1 - tl) + (r - v.tiltZ[1]) * (1 + tl);
         }
-        else
-        {
-            switch (layer)
-            {
-                case LPunch:
-                {
-                    const float n = v.bq[0].process(v.rng.next());
-                    const float e1 = std::exp(-t / (0.0025f * v.k[1])), e2 = std::exp(-t / (0.012f * v.k[2]));
-                    v.phase += 2.0f * kPi * (90.0f + 130.0f * std::exp(-t / 0.006f)) * v.k[3] / sr;
-                    const float s = 1.6f * v.k[5] * n * e1 + 0.6f * v.k[4] * std::sin(v.phase) * e2;
-                    l = r = dcBlock(v, 0, s * v.amp * 0.4f);
-                    break;
-                }
-                case LKick:
-                {
-                    const float f = v.f0 * (1.0f + 2.2f * v.k[0] * std::exp(-t / (0.014f * v.k[1])));
-                    v.phase += 2.0f * kPi * f / sr;
-                    const float env = std::exp(-t / v.tau) * std::min(1.0f, t / 0.0006f);
-                    const float s = std::tanh(1.6f * v.k[2] * std::sin(v.phase)) * (0.8f / std::tanh(1.6f * v.k[2]) * std::tanh(1.6f));
-                    l = r = s * env * v.amp * v.sign;
-                    break;
-                }
-                case LCrack:
-                {
-                    const float env = std::exp(-t / v.tau) * (1.0f + 2.5f * v.k[0] * std::exp(-t / (0.0004f * v.k[1])));
-                    const float nl = v.rng.next(), nr = v.rng.next();
-                    l = v.bq[4].process(v.bq[0].process(nl) + 2.0f * v.k[2] * v.bq[2].process(nl)) * env * v.amp * 1.6f;
-                    r = v.bq[5].process(v.bq[1].process(nr) + 2.0f * v.k[2] * v.bq[3].process(nr)) * env * v.amp * 1.6f;
-                    break;
-                }
-                case LBody:
-                {
-                    const float e1 = std::exp(-t / v.tau), e2 = std::exp(-t / (0.05f * v.k[0]));
-                    v.phase += 2.0f * kPi * (v.f0 + 40.0f * v.k[1] * std::exp(-t / 0.01f)) / sr;
-                    const float tone = std::sin(v.phase) * e2 * 0.5f * v.sign;
-                    l = (v.bq[0].process(v.rng.next()) * 2.6f * v.k[2] * e1 + tone) * v.amp;
-                    r = (v.bq[1].process(v.rng.next()) * 2.6f * v.k[2] * e1 + tone) * v.amp;
-                    l = dcBlock(v, 0, l); r = dcBlock(v, 1, r);
-                    break;
-                }
-                default: break;
-            }
-            if (v.age >= v.life) v.on = false;
-        }
+        float env = 1.0f;
+        if (v.fadeTau > 0) env = std::exp(-t / v.fadeTau);
+        else if (S.size() - i0 < 256) env = (float) (S.size() - i0) / 256.0f;
+        l *= v.amp * v.sign * env; r *= v.amp * v.sign * env;
+        v.pos += (double) v.rate;
+        if (v.fadeTau > 0 && env < 0.0005f) v.on = false;
         ++v.age;
         outL = l; outR = r;
     }
@@ -892,6 +662,128 @@ private:
         // slow release helper: keep the gain from jumping back up too quickly
         oL = dsp::clampf(oL, -ceil, ceil); oR = dsp::clampf(oR, -ceil, ceil);
         wL = oL; wR = oR;
+    }
+
+    // ---------------------------------------------------------------------------------
+    // The made sounds (bank) and the tail impulse response are produced on a helper thread. The audio thread only picks
+    // up finished results. What is wanted is written into the atomics below by request().
+    static constexpr float kTailCal = 1.0f;
+    struct ConvInst { PConv pc; bool active = false, feeding = false; int retireAge = 0; };
+    ConvInst conv[3];
+    std::shared_ptr<const Sample> syn[4];
+    std::shared_ptr<const PIR> curIR;
+    std::thread worker;
+    std::atomic<bool> quit { false };
+    std::atomic<int> rVar[4], rTune { 0 }, rBright { 0 }, rEnv { 0 }, rSize { 0 }, rTVar { 0 }, rMicro { 0 }, rMicroAmt { 0 };
+    int bVar[4] = { -1, -1, -1, -1 }, bTune = -1, bBright = -1, bEnv = -1, bSize = -1, bTVar = -1, bMicro = -1, bMicroAmt = -1;
+    std::mutex pubMx;
+    std::shared_ptr<const Sample> pubSyn[4];
+    std::shared_ptr<const PIR> pubIR;
+    std::atomic<unsigned> pubSeq { 0 };
+    unsigned seenSeq = 0;
+
+    void prepareTail()
+    {
+        const int maxParts = (int) ((7.6 * (double) sr) / (double) kBlkB) + 2;
+        for (auto& c : conv) { c.pc.prepare(maxParts); c.active = c.feeding = false; c.retireAge = 0; }
+    }
+
+    static std::shared_ptr<const Sample> toSample(const SynthOut& o)
+    {
+        auto s = std::make_shared<Sample>();
+        s->l = o.l; s->r = o.r; s->stereo = true; s->onset = 0;
+        return s;
+    }
+
+    void request(const Params& p)
+    {
+        for (int i = 0; i < 4; ++i) rVar[i].store(p.var[i], std::memory_order_relaxed);
+        rTune.store((int) std::lround(dsp::clampf(p.kickTune, 0.0f, 1.0f) * 64.0f), std::memory_order_relaxed);
+        rBright.store((int) std::lround(dsp::clampf(p.crackBright, 0.0f, 1.0f) * 32.0f), std::memory_order_relaxed);
+        rEnv.store(p.tailEnv, std::memory_order_relaxed);
+        rSize.store((int) std::lround(dsp::clampf(p.tailSize, 0.0f, 1.0f) * 24.0f), std::memory_order_relaxed);
+        rTVar.store(p.var[LTail], std::memory_order_relaxed);
+        rMicro.store(p.micro, std::memory_order_relaxed);
+        rMicroAmt.store((int) std::lround(dsp::clampf(p.microAmt, 0.0f, 1.0f) * 8.0f), std::memory_order_relaxed);
+    }
+
+    void adoptPublished()
+    {
+        if (pubSeq.load(std::memory_order_acquire) == seenSeq) return;
+        std::unique_lock<std::mutex> lk(pubMx, std::try_to_lock);
+        if (!lk.owns_lock()) return;
+        seenSeq = pubSeq.load(std::memory_order_relaxed);
+        for (int i = 0; i < 4; ++i) if (pubSyn[i] != syn[i]) syn[i] = pubSyn[i];
+        if (pubIR && pubIR != curIR)
+        {
+            curIR = pubIR;
+            ConvInst* use = nullptr;
+            for (auto& c : conv) if (c.feeding) { c.feeding = false; c.retireAge = 0; }
+            for (auto& c : conv) if (!c.active) { use = &c; break; }
+            if (!use) { use = &conv[0]; for (auto& c : conv) if (c.retireAge > use->retireAge) use = &c; }
+            if (use->pc.fits(*curIR)) { use->pc.start(curIR); use->active = true; use->feeding = true; use->retireAge = 0; }
+        }
+    }
+
+public:
+    // Makes whatever the last request() asked for and is not made yet. Called by the helper thread (and by tests / export).
+    void buildPending()
+    {
+        const int var[4] = { rVar[0].load(), rVar[1].load(), rVar[2].load(), rVar[3].load() };
+        const int tune = rTune.load(), bright = rBright.load(), micro = rMicro.load(), mamt = rMicroAmt.load();
+        const bool microChanged = micro != bMicro || mamt != bMicroAmt;
+        for (int ly = 0; ly < 4; ++ly)
+        {
+            const bool need = microChanged || var[ly] != bVar[ly] || (ly == LKick && tune != bTune) || (ly == LCrack && bright != bBright);
+            if (!need) continue;
+            SynthOut o;
+            const double ma = (double) mamt / 8.0;
+            if (ly == LPunch) o = synthPunch(var[ly], (double) sr, micro, ma);
+            else if (ly == LKick) o = synthKick(var[ly], (float) tune / 64.0f, (double) sr, micro, ma);
+            else if (ly == LCrack) o = synthCrack(var[ly], (float) bright / 32.0f, (double) sr, micro, ma);
+            else o = synthBody(var[ly], (double) sr, micro, ma);
+            auto sp = toSample(o);
+            { std::lock_guard<std::mutex> g(pubMx); pubSyn[ly] = sp; pubSeq.fetch_add(1, std::memory_order_release); }
+            bVar[ly] = var[ly];
+            if (ly == LKick) bTune = tune;
+            if (ly == LCrack) bBright = bright;
+        }
+        const int env = rEnv.load(), size = rSize.load(), tv = rTVar.load();
+        if (env != bEnv || size != bSize || tv != bTVar || microChanged)
+        {
+            // engine (look-ahead) and convolution (one block) delay the sound: the response is moved back by the difference
+            const int shift = (LA + 1) - kBlkA;
+            auto ir = buildTailIR(env, (float) size / 24.0f, tv, (double) sr, shift, micro, (double) mamt / 8.0);
+            { std::lock_guard<std::mutex> g(pubMx); pubIR = ir; pubSeq.fetch_add(1, std::memory_order_release); }
+            bEnv = env; bSize = size; bTVar = tv;
+            bMicro = micro; bMicroAmt = mamt;
+        }
+    }
+
+    // For tests and for the export: make everything now, in this thread, and take it over.
+    void syncBuild(const Params& p)
+    {
+        request(p);
+        buildPending();
+        adoptPublished();
+    }
+
+private:
+    void startBuilder()
+    {
+        quit.store(false);
+        worker = std::thread([this] {
+            while (!quit.load())
+            {
+                buildPending();
+                std::this_thread::sleep_for(std::chrono::milliseconds(12));
+            }
+        });
+    }
+    void stopBuilder()
+    {
+        quit.store(true);
+        if (worker.joinable()) worker.join();
     }
 
     float grDbSm = 0;

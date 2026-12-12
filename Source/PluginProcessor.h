@@ -2,6 +2,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <thread>
 #include <vector>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -13,7 +14,7 @@ class ShotgunProcessor : public juce::AudioProcessor
 {
 public:
     ShotgunProcessor();
-    ~ShotgunProcessor() override = default;
+    ~ShotgunProcessor() override { if (setThread.joinable()) setThread.join(); }
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -60,6 +61,13 @@ public:
     void setExportFolder(const juce::File& folder);
     juce::File defaultExportFile(int layer) const;        // a new name in Music/Shotgun Impact Exports
     bool exportLayerTo(int layer, const juce::File& target); // false = nothing to save (e.g. the knob is at zero)
+    // ---- save a SET: the same sound several times, a little different each time (works in the background) ----
+    void startExportSet(int count, float variation, int what);  // what: 0 full shot + layers, 1 full shot, 2 layers
+    int getSetState() const { return setState.load(); }          // 0 nothing yet, 1 working, 2 done, 3 nothing to save
+    int getSetDone() const { return setDone.load(); }
+    int getSetTotal() const { return setTotal.load(); }
+    int getSetFiles() const { return setFiles.load(); }
+    juce::String getSetFolderText() const { const juce::ScopedLock l(setLock); return setText; }
     void setTailEnv(int env);
 
     // ---- live data for the editor ----
@@ -84,6 +92,11 @@ private:
     std::array<bool, sgi::NumLayers> pendingFlag {};
 
     std::vector<float> monoTmp;
+
+    std::thread setThread;
+    std::atomic<int> setState { 0 }, setDone { 0 }, setTotal { 0 }, setFiles { 0 };
+    juce::CriticalSection setLock;
+    juce::String setText;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ShotgunProcessor)
 };

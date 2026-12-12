@@ -41,6 +41,8 @@ public:
     double value() const { return slider.getValue(); }
 
     std::function<void(int)> onHover;
+    std::function<void()> onChange;
+    std::function<juce::String(double)> format; // optional: how the value is written under the knob (default 0..100)
     int index;
     static int widthFor(bool big) { return big ? 100 : 54; }
     static int heightFor(bool big) { return big ? 132 : 76; }
@@ -206,7 +208,7 @@ private:
     std::function<float()> getGr;
     std::unique_ptr<SoundBox> sound;
     juce::OwnedArray<KnobBox> knobs; // first one is the big one
-    std::unique_ptr<KnobBox> drive;
+    std::unique_ptr<KnobBox> drive, timeKnob;
     std::unique_ptr<EqBox> eq;
     std::unique_ptr<ExportButton> exportBtn;
     std::unique_ptr<ChipToggle> eqChip, driveChip;
@@ -216,6 +218,31 @@ private:
 
 // The whole plugin picture, laid out at a fixed size (kBaseW x kBaseH); the editor scales it.
 constexpr int kBaseW = 1100, kBaseH = 808;
+
+// "EXPORT SET": the same sound several times, each copy a little different. Count, what, how different: all visible.
+class ExportSetPanel : public juce::Component, private juce::Timer
+{
+public:
+    explicit ExportSetPanel(ShotgunProcessor&);
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMove(const juce::MouseEvent&) override;
+    void mouseExit(const juce::MouseEvent&) override { zone = -1; if (onHover) onHover(-1); repaint(); }
+    std::function<void(int)> onHover;
+
+private:
+    void timerCallback() override;
+    int zoneAt(juce::Point<int>) const;
+    void setVariationFromX(int x);
+    void save();
+    ShotgunProcessor& proc;
+    int zone = -1, shownState = 0;
+    int count = 5, whatIdx = 0; // whatIdx: place in the list of things that can be saved
+    float variation = 0.4f;
+    juce::uint32 doneAt = 0;
+};
 
 class MainPanel : public juce::Component, private juce::Timer
 {
@@ -234,6 +261,7 @@ private:
     ShotScreen screen;
     juce::OwnedArray<ModuleCard> cards;
     juce::Slider mixSlider;
+    std::unique_ptr<ExportSetPanel> setPanel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> mixAtt;
     float inLevel = 0.0f, outLevel = 0.0f, grSmooth = 0.0f;
     juce::String hintTitle, hintText;
