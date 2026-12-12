@@ -11,12 +11,12 @@ enum ParamIndex
     pBody, pBodyWidth,
     pTail, pTailSize, pTailWidth,
     pDistance, pGlue, pMix,
-    pFxBase, // 7 more per layer (punch, kick, crack, body, tail): see fxIndex()
-    NumParams = pFxBase + 5 * 7
+    pFxBase  // the extra controls of the five layers follow: see fxIndex()
 };
 
 // the extra controls every one of the five layers has
 enum FxField { fLow = 0, fHigh, fFreq, fGain, fDrive, fSolo, fMute, fEqOn, fDriveOn, NumFx };
+constexpr int NumParams = pFxBase + 5 * NumFx; // always follows the real number of fields
 constexpr int fxIndex(int layer, int field) { return pFxBase + layer * NumFx + field; }
 
 struct ParamDef

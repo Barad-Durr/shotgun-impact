@@ -1164,7 +1164,7 @@ void MainPanel::paint(juce::Graphics& g)
     const int ms = (int) std::lround((double) proc.getLatencySamples() * 1000.0 / sr);
     g.setFont(font(10.0f));
     g.drawText("LATENCY  " + juce::String(ms) + " ms", 940, 28, 136, 14, juce::Justification::centredRight, false);
-    g.drawText("BUILD 10", 940, 44, 136, 14, juce::Justification::centredRight, false);
+    g.drawText("BUILD 11", 940, 44, 136, 14, juce::Justification::centredRight, false);
 
     // hint bar
     const juce::Rectangle<float> hb(24.0f, 768.0f, 1052.0f, 28.0f);
