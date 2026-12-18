@@ -61,11 +61,13 @@ void ShotgunProcessor::fillParams(sgi::Params& p) const
     p.crack = raw[pCrack]->load();
     p.crackBright = raw[pCrackBright]->load();
     p.crackWidth = raw[pCrackWidth]->load();
+    p.crackLen = raw[pCrackLen]->load();
     p.body = raw[pBody]->load();
     p.bodyWidth = raw[pBodyWidth]->load();
     p.tail = raw[pTail]->load();
     p.tailSize = raw[pTailSize]->load();
     p.tailWidth = raw[pTailWidth]->load();
+    p.tailLen = raw[pTailLen]->load();
     p.distance = raw[pDistance]->load();
     p.glue = raw[pGlue]->load();
     p.mix = raw[pMix]->load();

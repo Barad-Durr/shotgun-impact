@@ -7,9 +7,9 @@
 enum ParamIndex
 {
     pPunch = 0, pKick, pKickTune,
-    pCrack, pCrackBright, pCrackWidth,
+    pCrack, pCrackBright, pCrackWidth, pCrackLen,
     pBody, pBodyWidth,
-    pTail, pTailSize, pTailWidth,
+    pTail, pTailSize, pTailWidth, pTailLen,
     pDistance, pGlue, pMix,
     pFxBase  // the extra controls of the five layers follow: see fxIndex()
 };
@@ -39,11 +39,13 @@ inline const ParamDef* paramDefs()
             { "crack", "Mechanism", 0.50f },
             { "crackBright", "Mechanism Bright", 0.50f },
             { "crackWidth", "Mechanism Width", 0.50f },
+            { "crackLen", "Mechanism Length", 0.50f },
             { "body", "Body", 0.50f },
             { "bodyWidth", "Body Width", 0.50f },
             { "tail", "Tail", 0.40f },
             { "tailSize", "Tail Size", 0.50f },
             { "tailWidth", "Tail Width", 0.50f },
+            { "tailLen", "Tail Length", 0.25f },
             { "distance", "Distance", 0.00f },
             { "glue", "Glue", 0.30f },
             { "mix", "Mix", 1.00f },

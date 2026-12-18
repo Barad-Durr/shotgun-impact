@@ -55,9 +55,9 @@ constexpr int kExportAll = 99;
 struct Params
 {
     float punch = 0.5f, kick = 0.5f, kickTune = 0.4f;
-    float crack = 0.5f, crackBright = 0.5f, crackWidth = 0.5f;
+    float crack = 0.5f, crackBright = 0.5f, crackWidth = 0.5f, crackLen = 0.5f;
     float body = 0.5f, bodyWidth = 0.5f;
-    float tail = 0.4f, tailSize = 0.5f, tailWidth = 0.5f;
+    float tail = 0.4f, tailSize = 0.5f, tailWidth = 0.5f, tailLen = 0.25f;
     float distance = 0.0f, glue = 0.3f, mix = 1.0f;
     struct LayerFx // what every layer gets after it is made: drive, then low cut, one bell, high cut
     {
@@ -236,7 +236,7 @@ public:
         fastHist.assign((size_t) std::max(8, (int) std::lround(0.002 * sampleRate)), 0.0f);
         reset();
         for (auto& v : bVar) v = -1;
-        bTune = bBright = bMode = bPart = bEnv = bSize = bTVar = bMicro = bMicroAmt = -1;
+        bTune = bBright = bLen = bMode = bPart = bEnv = bSize = bTLen = bTVar = bMicro = bMicroAmt = -1;
         for (auto& x : syn) x.reset();
         curIR.reset();
         if (startThread) startBuilder();
@@ -686,8 +686,8 @@ private:
     std::shared_ptr<const PIR> curIR;
     std::thread worker;
     std::atomic<bool> quit { false };
-    std::atomic<int> rVar[4], rTune { 0 }, rBright { 0 }, rMode { 0 }, rPart { 0 }, rEnv { 0 }, rSize { 0 }, rTVar { 0 }, rMicro { 0 }, rMicroAmt { 0 };
-    int bVar[4] = { -1, -1, -1, -1 }, bTune = -1, bBright = -1, bMode = -1, bPart = -1, bEnv = -1, bSize = -1, bTVar = -1, bMicro = -1, bMicroAmt = -1;
+    std::atomic<int> rVar[4], rTune { 0 }, rBright { 0 }, rLen { 0 }, rMode { 0 }, rPart { 0 }, rEnv { 0 }, rSize { 0 }, rTLen { 0 }, rTVar { 0 }, rMicro { 0 }, rMicroAmt { 0 };
+    int bVar[4] = { -1, -1, -1, -1 }, bTune = -1, bBright = -1, bLen = -1, bMode = -1, bPart = -1, bEnv = -1, bSize = -1, bTLen = -1, bTVar = -1, bMicro = -1, bMicroAmt = -1;
     std::mutex pubMx;
     std::shared_ptr<const Sample> pubSyn[4];
     std::shared_ptr<const PIR> pubIR;
@@ -712,10 +712,12 @@ private:
         for (int i = 0; i < 4; ++i) rVar[i].store(p.var[i], std::memory_order_relaxed);
         rTune.store((int) std::lround(dsp::clampf(p.kickTune, 0.0f, 1.0f) * 64.0f), std::memory_order_relaxed);
         rBright.store((int) std::lround(dsp::clampf(p.crackBright, 0.0f, 1.0f) * 32.0f), std::memory_order_relaxed);
+        rLen.store((int) std::lround(dsp::clampf(p.crackLen, 0.0f, 1.0f) * 32.0f), std::memory_order_relaxed);
         rMode.store(std::max(0, std::min(mechModeCount() - 1, p.mechMode)), std::memory_order_relaxed);
         rPart.store(std::max(0, std::min(mechPartCount(std::max(0, std::min(mechModeCount() - 1, p.mechMode))) - 1, p.mechPart)), std::memory_order_relaxed);
         rEnv.store(p.tailEnv, std::memory_order_relaxed);
         rSize.store((int) std::lround(dsp::clampf(p.tailSize, 0.0f, 1.0f) * 24.0f), std::memory_order_relaxed);
+        rTLen.store((int) std::lround(dsp::clampf(p.tailLen, 0.0f, 1.0f) * 32.0f), std::memory_order_relaxed);
         rTVar.store(p.var[LTail], std::memory_order_relaxed);
         rMicro.store(p.micro, std::memory_order_relaxed);
         rMicroAmt.store((int) std::lround(dsp::clampf(p.microAmt, 0.0f, 1.0f) * 8.0f), std::memory_order_relaxed);
@@ -744,32 +746,32 @@ public:
     void buildPending()
     {
         const int var[4] = { rVar[0].load(), rVar[1].load(), rVar[2].load(), rVar[3].load() };
-        const int tune = rTune.load(), bright = rBright.load(), micro = rMicro.load(), mamt = rMicroAmt.load(), mode = rMode.load(), part = rPart.load();
+        const int tune = rTune.load(), bright = rBright.load(), len = rLen.load(), micro = rMicro.load(), mamt = rMicroAmt.load(), mode = rMode.load(), part = rPart.load();
         const bool microChanged = micro != bMicro || mamt != bMicroAmt;
         for (int ly = 0; ly < 4; ++ly)
         {
-            const bool need = microChanged || var[ly] != bVar[ly] || (ly == LKick && tune != bTune) || (ly == LCrack && (bright != bBright || mode != bMode || part != bPart));
+            const bool need = microChanged || var[ly] != bVar[ly] || (ly == LKick && tune != bTune) || (ly == LCrack && (bright != bBright || len != bLen || mode != bMode || part != bPart));
             if (!need) continue;
             SynthOut o;
             const double ma = (double) mamt / 8.0;
             if (ly == LPunch) o = synthPunch(var[ly], (double) sr, micro, ma);
             else if (ly == LKick) o = synthKick(var[ly], (float) tune / 64.0f, (double) sr, micro, ma);
-            else if (ly == LCrack) o = synthMech(var[ly], (float) bright / 32.0f, mode, part, (double) sr, micro, ma);
+            else if (ly == LCrack) o = synthMech(var[ly], (float) bright / 32.0f, (float) len / 32.0f, mode, part, (double) sr, micro, ma);
             else o = synthBody(var[ly], (double) sr, micro, ma);
             auto sp = toSample(o);
             { std::lock_guard<std::mutex> g(pubMx); pubSyn[ly] = sp; pubSeq.fetch_add(1, std::memory_order_release); }
             bVar[ly] = var[ly];
             if (ly == LKick) bTune = tune;
-            if (ly == LCrack) { bBright = bright; bMode = mode; bPart = part; }
+            if (ly == LCrack) { bBright = bright; bLen = len; bMode = mode; bPart = part; }
         }
-        const int env = rEnv.load(), size = rSize.load(), tv = rTVar.load();
-        if (env != bEnv || size != bSize || tv != bTVar || microChanged)
+        const int env = rEnv.load(), size = rSize.load(), tlen = rTLen.load(), tv = rTVar.load();
+        if (env != bEnv || size != bSize || tlen != bTLen || tv != bTVar || microChanged)
         {
             // engine (look-ahead) and convolution (one block) delay the sound: the response is moved back by the difference
             const int shift = (LA + 1) - kBlkA;
-            auto ir = buildTailIR(env, (float) size / 24.0f, tv, (double) sr, shift, micro, (double) mamt / 8.0);
+            auto ir = buildTailIR(env, (float) size / 24.0f, (float) tlen / 32.0f, tv, (double) sr, shift, micro, (double) mamt / 8.0);
             { std::lock_guard<std::mutex> g(pubMx); pubIR = ir; pubSeq.fetch_add(1, std::memory_order_release); }
-            bEnv = env; bSize = size; bTVar = tv;
+            bEnv = env; bSize = size; bTLen = tlen; bTVar = tv;
             bMicro = micro; bMicroAmt = mamt;
         }
     }

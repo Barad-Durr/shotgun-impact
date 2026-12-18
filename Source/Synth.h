@@ -39,6 +39,8 @@ inline SynthOut finish(const std::vector<double>& l, const std::vector<double>& 
     double dcl = 0, dcr = 0; for (size_t i = 0; i < n; ++i) { dcl += o.l[i]; dcr += o.r[i]; }
     dcl /= (double) n; dcr /= (double) n;
     for (size_t i = 0; i < n; ++i) { o.l[i] -= (float) dcl; o.r[i] -= (float) dcr; }
+    { const size_t fi = std::min<size_t>(n / 4, (size_t) (0.0004 * sr)); // 0.4 ms in: the sound never starts with a step
+      for (size_t i = 0; i < fi; ++i) { const float g = 0.5f - 0.5f * std::cos((float) kPi * (float) i / (float) fi); o.l[i] *= g; o.r[i] *= g; } }
     const bool sliding = winMs < 0; // a negative window: the loudest stretch of that length counts (sounds made of several clicks)
     const size_t w = std::min(n, (size_t) (std::fabs(winMs) * 0.001 * sr));
     double e = 0;
@@ -74,7 +76,7 @@ inline SynthOut synthKick(int var, float tune, double sr, int micro = 0, double 
     auto J = [&](double a) { return plain ? 1.0 : std::max(0.7, 1.0 + a * rng.gauss()); };
     const double f0 = 40.0 * std::pow(2.0, (double) tune) * J(0.08) * Jm(0.012);
     const double ratio = 3.4 * J(0.14) * Jm(0.04), tp = 0.013 * J(0.2) * Jm(0.07), tp2 = 0.0035 * J(0.25) * Jm(0.07);
-    const double ta = (0.085 - 0.035 * (double) tune) * J(0.12);
+    const double ta = std::min(0.075, (0.058 - 0.024 * (double) tune) * J(0.12)); // a gun's low end is short: a long one rings like a piano note
     const double drive = 1.7 * J(0.12), bias = plain ? 0.05 : 0.03 + 0.06 * rng.uni();
     const double clickLvl = 0.36 * J(0.2), thudLvl = 0.22 * J(0.2);
     const double ph0 = plain ? 0.9 : 0.6 + 0.6 * rng.uni();
@@ -89,7 +91,7 @@ inline SynthOut synthKick(int var, float tune, double sr, int micro = 0, double 
         const double t = (double) i / R;
         const double f = f0 * (1.0 + (ratio - 1.0) * (0.52 * ex(t, tp) + 0.31 * ex(t, tp2) + 0.17 * ex(t, 0.0007)));
         ph += 2.0 * kPi * f / R;
-        const double a = (1.0 - ex(t, 0.0005)) * (ex(t, ta) + 0.06 * ex(t, ta * 1.8));
+        const double a = (1.0 - ex(t, 0.0005)) * (ex(t, ta) + 0.04 * ex(t, ta * 1.5)) * ex(t, 0.16);
         // the 2nd harmonic is what small speakers and headphones play: the kick stays audible when the sub is not
         const double s = std::tanh(drive * (std::sin(ph) + 0.85 * std::sin(2.0 * ph + 0.6) * ex(t, ta * 0.9) + bias)) / dn;
         const double cl = click.process(nz.gauss()) * ex(t, 0.0017) * clickLvl * 3.0;
@@ -164,6 +166,7 @@ struct Ev
     double nHz = 3500, nTau = 0.002, nLvl = 1.0;    // the crunch
     double fRes = 1500, tauRes = 0.02, resLvl = 0.4; // the ring
     double rubMs = 0, rubHz = 2000, rubLvl = 0.0;   // sliding noise that ENDS at t (it starts rubMs earlier)
+    double air = 1.0, clack = 1.0;                  // the weight of the part: heavy ones have less air and more metal body, light ones the opposite
 };
 
 inline Ev click(double t, double lvl, double hard, double fBody, double tauBody, double nHz, double nTau, double fRes, double tauRes, double resLvl)
@@ -177,10 +180,10 @@ inline Ev ping(double t, double lvl, double f, double tau) // a small hard part 
     Ev e = click(t, lvl, 0.9, f * 0.45, 0.003, f * 1.5, 0.0012, f, tau * 0.6, 1.6); e.bodyLvl = 0.35; return e;
 }
 
-constexpr int kNum = 7;
+constexpr int kNum = 6;
 inline const char* modeName(int m)
 {
-    static const char* n[kNum] = { "PISTOL", "RIFLE", "BOLT ACTION", "SHOTGUN", "GRENADE", "SAFETY SWITCH", "MAGAZINE" };
+    static const char* n[kNum] = { "PISTOL", "RIFLE", "SHOTGUN", "SNIPER", "OTHER", "RELOAD" };
     return n[m < 0 ? 0 : m >= kNum ? kNum - 1 : m];
 }
 
@@ -194,10 +197,10 @@ inline Cal caliberOf(int mode)
 {
     switch (mode)
     {
-        case 0: return { 5800.0, 0.028, 0.60, false };  // 9 mm: small, bright, short
-        case 1: return { 4600.0, 0.040, 0.55, false };  // 5.56: longer neck, lower
-        case 2: return { 3500.0, 0.058, 0.60, false };  // .308: big brass, deep ring
-        default: return { 2500.0, 0.030, 0.60, true };  // 12 gauge: plastic hull with a brass head
+        case 0: return { 5800.0, 0.028, 0.60, false };  // pistol 9 mm: small, bright, short
+        case 1: return { 4600.0, 0.040, 0.55, false };  // rifle 5.56: longer neck, lower
+        case 3: return { 3500.0, 0.058, 0.60, false };  // sniper .308: big brass, deep ring
+        default: return { 2500.0, 0.030, 0.60, true };  // shotgun 12 gauge: plastic hull with a brass head
     }
 }
 inline std::vector<Ev> brass(const Cal& c, double t0)
@@ -213,65 +216,94 @@ inline std::vector<Ev> brass(const Cal& c, double t0)
     return v;
 }
 
+inline void addAt(std::vector<Ev>& v, const std::vector<Ev>& src, double t0)
+{
+    for (Ev e : src) { e.t += t0; v.push_back(e); }
+}
+inline std::vector<Ev> magOutEvs()
+{
+    return { click(0, 0.70, 0.90, 700, 0.004, 4400, 0.0012, 2600, 0.012, 0.50),
+             rubbed(click(0.0450, 0.60, 0.70, 260, 0.010, 2600, 0.0030, 1000, 0.025, 0.45), 40, 1700, 0.35) };
+}
+inline std::vector<Ev> magInEvs()
+{
+    return { rubbed(click(0.0, 1.00, 0.70, 165, 0.014, 2600, 0.0032, 850, 0.030, 0.60), 50, 1600, 0.45),
+             click(0.0120, 0.80, 1.00, 650, 0.004, 5200, 0.0012, 2900, 0.012, 0.60) };
+}
+inline std::vector<Ev> shellLoadEvs()
+{
+    return { rubbed(click(0.0, 0.80, 0.70, 600, 0.005, 3000, 0.0025, 1600, 0.020, 0.40), 35, 2000, 0.30),
+             click(0.0150, 0.55, 1.00, 900, 0.003, 4200, 0.0012, 2200, 0.010, 0.40) };
+}
+
 inline std::vector<Part> parts(int mode)
 {
+    // Every weapon has the same four parts: STRIKER, BACK, FORWARD, BRASS. OTHER has three loose ones.
     std::vector<Part> p;
     switch (mode)
     {
         default:
         case 0: // pistol (9 mm)
-            p.push_back({ "STRIKER", 0.0000, 0.0, true, { click(0, 1.00, 0.95, 520, 0.006, 4600, 0.0016, 2300, 0.014, 0.35) } });
-            p.push_back({ "SLIDE BACK", 0.0095, 0.0, true, { rubbed(click(0, 0.85, 0.85, 270, 0.009, 3200, 0.0025, 1250, 0.022, 0.50), 16, 2200, 0.22) } });
-            p.push_back({ "SLIDE FORWARD", 0.0620, 0.0, true, { rubbed(click(0, 0.95, 0.90, 340, 0.008, 3600, 0.0022, 1650, 0.018, 0.50), 26, 1800, 0.28),
-                                                                click(0.0095, 0.35, 1.00, 600, 0.004, 5200, 0.0010, 2700, 0.010, 0.40) } });
-            p.push_back({ "TRIGGER RESET", 0.0, -9.0, false, { click(0, 0.60, 0.70, 900, 0.003, 5200, 0.0012, 3000, 0.008, 0.30), click(0.0060, 0.30, 0.80, 1100, 0.003, 5600, 0.0010, 3200, 0.006, 0.30) } });
-            p.push_back({ "BRASS 9 MM", 0.1050, -5.0, true, brass(caliberOf(0), 0.0) });
+            p.push_back({ "STRIKER", 0.0, 0.0, true, { click(0, 1.00, 0.95, 520, 0.006, 4600, 0.0016, 2300, 0.014, 0.35) } });
+            p.push_back({ "BACK", 0.0, 0.0, true, { rubbed(click(0, 0.85, 0.85, 270, 0.009, 3200, 0.0025, 1250, 0.022, 0.50), 16, 2200, 0.22) } });
+            p.push_back({ "FORWARD", 0.0, 0.0, true, { rubbed(click(0, 0.95, 0.90, 340, 0.008, 3600, 0.0022, 1650, 0.018, 0.50), 26, 1800, 0.28),
+                                                       click(0.0095, 0.35, 1.00, 600, 0.004, 5200, 0.0010, 2700, 0.010, 0.40) } });
+            p.push_back({ "BRASS", 0.0, -5.0, true, brass(caliberOf(0), 0.0) });
             break;
         case 1: // rifle (5.56 / 7.62 style)
-            p.push_back({ "HAMMER", 0.0000, 0.0, true, { click(0, 1.00, 0.95, 420, 0.007, 4000, 0.0018, 1900, 0.016, 0.40) } });
-            p.push_back({ "CARRIER BACK", 0.0140, 0.0, true, { click(0, 1.00, 0.75, 185, 0.014, 2500, 0.0032, 900, 0.030, 0.55),
-                                                              click(0.0180, 0.30, 0.60, 420, 0.006, 3000, 0.0020, 1300, 0.020, 0.30) } });
-            p.push_back({ "BOLT FORWARD", 0.0520, 0.0, true, { click(0, 0.90, 0.85, 245, 0.010, 3000, 0.0026, 1400, 0.022, 0.50),
-                                                              click(0.0065, 0.50, 1.00, 700, 0.003, 6000, 0.0010, 3600, 0.010, 0.40) } });
-            p.push_back({ "TRIGGER RESET", 0.0, -9.0, false, { click(0, 0.65, 0.75, 800, 0.004, 4800, 0.0014, 2600, 0.010, 0.30), click(0.0070, 0.35, 0.85, 1000, 0.003, 5400, 0.0010, 3000, 0.006, 0.30) } });
-            p.push_back({ "BRASS 5.56", 0.0920, -5.0, true, brass(caliberOf(1), 0.0) });
+            p.push_back({ "STRIKER", 0.0, 0.0, true, { click(0, 1.00, 0.95, 420, 0.007, 4000, 0.0018, 1900, 0.016, 0.40) } });
+            p.push_back({ "BACK", 0.0, 0.0, true, { click(0, 1.00, 0.75, 185, 0.014, 2500, 0.0032, 900, 0.030, 0.55),
+                                                    click(0.0180, 0.30, 0.60, 420, 0.006, 3000, 0.0020, 1300, 0.020, 0.30) } });
+            p.push_back({ "FORWARD", 0.0, 0.0, true, { click(0, 0.90, 0.85, 245, 0.010, 3000, 0.0026, 1400, 0.022, 0.50),
+                                                       click(0.0065, 0.50, 1.00, 700, 0.003, 6000, 0.0010, 3600, 0.010, 0.40) } });
+            p.push_back({ "BRASS", 0.0, -5.0, true, brass(caliberOf(1), 0.0) });
             break;
-        case 2: // bolt action (.308)
-            p.push_back({ "FIRING PIN", 0.0000, 0.0, true, { click(0, 1.00, 0.95, 380, 0.007, 4200, 0.0018, 2000, 0.016, 0.35) } });
-            p.push_back({ "BOLT UP", 0.1500, 0.0, true, { rubbed(click(0, 0.80, 0.80, 300, 0.008, 3000, 0.0022, 1500, 0.025, 0.45), 20, 2500, 0.22) } });
-            p.push_back({ "BOLT BACK", 0.2750, 0.0, true, { rubbed(click(0, 1.00, 0.80, 200, 0.012, 2600, 0.0030, 1000, 0.030, 0.55), 70, 1800, 0.40) } });
-            p.push_back({ "BRASS .308", 0.3050, -5.0, true, brass(caliberOf(2), 0.0) });
-            p.push_back({ "BOLT FORWARD", 0.4350, 0.0, true, { rubbed(click(0, 1.00, 0.85, 240, 0.011, 2900, 0.0028, 1200, 0.026, 0.50), 60, 1900, 0.38) } });
-            p.push_back({ "BOLT DOWN", 0.4700, 0.0, true, { click(0, 0.70, 0.95, 450, 0.005, 3800, 0.0016, 1800, 0.016, 0.40) } });
+        case 2: // pump shotgun (12 gauge)
+            p.push_back({ "STRIKER", 0.0, 0.0, true, { click(0, 1.00, 0.90, 300, 0.009, 3800, 0.0022, 1700, 0.018, 0.40) } });
+            p.push_back({ "BACK", 0.0, 0.0, true, { rubbed(click(0, 1.00, 0.75, 150, 0.016, 2200, 0.0040, 700, 0.040, 0.60), 40, 1400, 0.30) } });
+            p.push_back({ "FORWARD", 0.0, 0.0, true, { rubbed(click(0, 1.00, 0.80, 165, 0.015, 2400, 0.0036, 760, 0.036, 0.58), 45, 1500, 0.30),
+                                                       click(0.0100, 0.55, 1.00, 600, 0.004, 4800, 0.0012, 2400, 0.012, 0.40) } });
+            p.push_back({ "BRASS", 0.0, -3.0, true, brass(caliberOf(2), 0.0) });
             break;
-        case 3: // pump shotgun (12 gauge)
-            p.push_back({ "HAMMER", 0.0000, 0.0, true, { click(0, 1.00, 0.90, 300, 0.009, 3800, 0.0022, 1700, 0.018, 0.40) } });
-            p.push_back({ "PUMP BACK", 0.1500, 0.0, true, { rubbed(click(0, 1.00, 0.75, 150, 0.016, 2200, 0.0040, 700, 0.040, 0.60), 40, 1400, 0.30) } });
-            p.push_back({ "SHELL OUT", 0.2050, -3.0, true, { click(0, 0.65, 0.70, 800, 0.006, 2800, 0.0030, 2600, 0.030, 0.55) } });
-            p.push_back({ "SHELL DROP 12 GA", 0.2600, -3.0, true, brass(caliberOf(3), 0.0) });
-            p.push_back({ "PUMP FORWARD", 0.3550, 0.0, true, { rubbed(click(0, 1.00, 0.80, 165, 0.015, 2400, 0.0036, 760, 0.036, 0.58), 45, 1500, 0.30),
-                                                              click(0.0100, 0.55, 1.00, 600, 0.004, 4800, 0.0012, 2400, 0.012, 0.40) } });
-            p.push_back({ "SHELL LOAD", 0.0, -2.0, false, { rubbed(click(0.0, 0.80, 0.70, 600, 0.005, 3000, 0.0025, 1600, 0.020, 0.40), 35, 2000, 0.30),
-                                                            click(0.0150, 0.55, 1.00, 900, 0.003, 4200, 0.0012, 2200, 0.010, 0.40) } });
+        case 3: // sniper, bolt action (.308)
+            p.push_back({ "STRIKER", 0.0, 0.0, true, { click(0, 1.00, 0.95, 380, 0.007, 4200, 0.0018, 2000, 0.016, 0.35) } });
+            p.push_back({ "BACK", 0.0, 0.0, true, { rubbed(click(0, 1.00, 0.80, 200, 0.012, 2600, 0.0030, 1000, 0.030, 0.55), 70, 1800, 0.40) } });
+            p.push_back({ "FORWARD", 0.0, 0.0, true, { rubbed(click(0, 1.00, 0.85, 240, 0.011, 2900, 0.0028, 1200, 0.026, 0.50), 60, 1900, 0.38),
+                                                       click(0.0350, 0.70, 0.95, 450, 0.005, 3800, 0.0016, 1800, 0.016, 0.40) } });
+            p.push_back({ "BRASS", 0.0, -5.0, true, brass(caliberOf(3), 0.0) });
             break;
-        case 4: // grenade
-            p.push_back({ "PIN PULL", 0.0000, 0.0, true, { rubbed(click(0.0, 0.80, 0.90, 500, 0.004, 4200, 0.0014, 3800, 0.025, 0.90), 16, 3000, 0.40) } });
-            p.push_back({ "SPOON RELEASE", 0.0420, 0.0, true, { [] { Ev e = click(0, 0.90, 1.00, 900, 0.004, 5500, 0.0020, 2750, 0.110, 2.60); e.bodyLvl = 0.5; return e; }(),
-                                                               ping(0.0220, 0.50, 3400, 0.060), ping(0.0800, 0.40, 2100, 0.090) } });
-            p.push_back({ "GROUND BOUNCE", 0.2300, 0.0, true, { click(0, 0.90, 0.60, 115, 0.020, 1800, 0.0050, 600, 0.050, 0.50),
-                                                              click(0.0500, 0.50, 0.60, 125, 0.016, 1900, 0.0045, 640, 0.040, 0.45),
-                                                              click(0.0800, 0.30, 0.60, 135, 0.012, 2000, 0.0040, 680, 0.030, 0.40) } });
+        case 5: // RELOAD: a whole reload in one sound, built from the same parts (pistol, rifle, shotgun)
+        {
+            std::vector<Ev> v;
+            addAt(v, magOutEvs(), 0.000); addAt(v, magInEvs(), 0.560);
+            addAt(v, parts(0)[2].evs, 1.000);
+            p.push_back({ "PISTOL", 0.0, 0.0, true, v });
+            v.clear();
+            addAt(v, magOutEvs(), 0.000); addAt(v, magInEvs(), 0.620);
+            addAt(v, parts(1)[1].evs, 1.200); addAt(v, parts(1)[2].evs, 1.350);
+            p.push_back({ "RIFLE", 0.0, 0.0, true, v });
+            v.clear();
+            addAt(v, shellLoadEvs(), 0.000); addAt(v, shellLoadEvs(), 0.420); addAt(v, shellLoadEvs(), 0.840);
+            addAt(v, parts(2)[1].evs, 1.450); addAt(v, parts(2)[2].evs, 1.720);
+            p.push_back({ "SHOTGUN", 0.0, 0.0, true, v });
             break;
-        case 5: // safety / fire selector
-            p.push_back({ "SAFE ON", 0.0000, 0.0, true, { click(0, 0.90, 0.90, 700, 0.003, 5000, 0.0010, 3000, 0.010, 0.50), click(0.0340, 1.00, 0.85, 400, 0.006, 3800, 0.0016, 1800, 0.014, 0.50) } });
-            p.push_back({ "FIRE", 0.3000, -2.0, true, { click(0, 0.80, 0.90, 800, 0.003, 5200, 0.0010, 3200, 0.010, 0.50), click(0.0260, 0.80, 0.90, 500, 0.005, 4200, 0.0014, 2200, 0.012, 0.50) } });
-            p.push_back({ "FULL AUTO", 0.0, 1.0, false, { rubbed(click(0.0, 1.00, 0.85, 350, 0.007, 3500, 0.0018, 1500, 0.016, 0.55), 26, 2400, 0.25), click(0.0450, 0.80, 0.90, 600, 0.004, 4600, 0.0012, 2600, 0.012, 0.50) } });
+        }
+        case 4: // other: grenade pin, safety, magazine
+            p.push_back({ "PIN PULL", 0.0, 0.0, true, { rubbed(click(0.0, 0.80, 0.90, 500, 0.004, 4200, 0.0014, 3800, 0.025, 0.90), 70, 3000, 0.60), ping(0.045, 0.30, 3200, 0.050) } }); // a metal scrape, the pin comes loose with a click, a faint ping
+            p.push_back({ "SAFETY", 0.0, 0.0, true, { click(0, 0.90, 0.90, 700, 0.003, 5000, 0.0010, 3000, 0.010, 0.50), click(0.0340, 1.00, 0.85, 400, 0.006, 3800, 0.0016, 1800, 0.014, 0.50) } });
+            p.push_back({ "MAGAZINE", 0.0, 0.0, true, { rubbed(click(0.0, 1.00, 0.70, 165, 0.014, 2600, 0.0032, 850, 0.030, 0.60), 50, 1600, 0.45), click(0.0120, 0.80, 1.00, 650, 0.004, 5200, 0.0012, 2900, 0.012, 0.60) } });
             break;
-        case 6: // magazine
-            p.push_back({ "MAG OUT", 0.0000, 0.0, true, { click(0, 0.70, 0.90, 700, 0.004, 4400, 0.0012, 2600, 0.012, 0.50), rubbed(click(0.0450, 0.60, 0.70, 260, 0.010, 2600, 0.0030, 1000, 0.025, 0.45), 40, 1700, 0.35) } });
-            p.push_back({ "MAG DROP", 0.0900, -2.0, true, { click(0, 0.90, 0.55, 230, 0.014, 2200, 0.0050, 900, 0.040, 0.50), click(0.0620, 0.50, 0.55, 250, 0.010, 2400, 0.0040, 1000, 0.030, 0.45), click(0.1000, 0.25, 0.55, 270, 0.008, 2500, 0.0035, 1100, 0.020, 0.40) } });
-            p.push_back({ "MAG IN", 0.5500, 0.0, true, { rubbed(click(0.0, 1.00, 0.70, 165, 0.014, 2600, 0.0032, 850, 0.030, 0.60), 50, 1600, 0.45), click(0.0120, 0.80, 1.00, 650, 0.004, 5200, 0.0012, 2900, 0.012, 0.60), click(0.0500, 0.25, 0.80, 800, 0.003, 4000, 0.0012, 2400, 0.012, 0.40) } });
-            break;
+    }
+    if (mode < 5)
+    {
+        // how heavy each weapon sounds: {air, clack}. The shotgun pump is dull and woody, the pistol and the safety are crisp.
+        static const double vo[5][2] = { { 1.00, 0.90 }, { 0.80, 1.25 }, { 0.40, 1.80 }, { 0.65, 1.45 }, { 1.00, 1.00 } };
+        for (size_t i = 0; i < p.size(); ++i)
+        {
+            double a = vo[mode][0], c = vo[mode][1];
+            if (mode == 4) { if (i == 1) { a = 1.35; c = 0.75; } else if (i == 2) { a = 0.85; c = 1.40; } }
+            for (auto& e : p[i].evs) { e.air *= a; e.clack *= c; }
+        }
     }
     return p;
 }
@@ -298,10 +330,134 @@ inline Script script(int mode, int part)
     return s;
 }
 
+// ------------------------------------------------------------------ HANDLING: random runs of weapon-handling sounds
+// A run is made of short "phrases" a person really does (rack the slide, change the magazine, load shells, drop a casing,
+// flick the safety, strike the hammer ...) put one after another in a random order, with random pauses between them,
+// so the whole run is exactly as long as the user asked. Every phrase gets its own small differences in level and pitch.
+struct Phrase { std::vector<Ev> evs; double dur = 0.0; };
+
+inline void addPh(Phrase& p, std::vector<Ev> src, double at, double lvl, Rng& g)
+{
+    for (Ev e : src)
+    {
+        e.t += at; e.lvl *= lvl;
+        e.fBody *= 1.0 + 0.06 * g.gauss(); e.nHz *= 1.0 + 0.05 * g.gauss(); e.fRes *= 1.0 + 0.04 * g.gauss();
+        p.evs.push_back(e);
+    }
+}
+// what: 0 striker, 1 back+forward (rack / bolt / pump / charge), 2 back, 3 forward, 4 casing falls, 5 magazine change,
+//       6 magazine in, 7 magazine out, 8 safety, 9 shells loaded one by one, 10 grenade pin
+inline Phrase makePhrase(int w, int what, Rng& g)
+{
+    Phrase p;
+    const std::vector<Part> pt = parts(w);
+    const double lv = 0.85 + 0.15 * g.uni();
+    switch (what)
+    {
+        case 0: addPh(p, pt[0].evs, 0.0, lv, g); break;
+        case 1: addPh(p, pt[1].evs, 0.0, lv, g); addPh(p, pt[2].evs, g.range(w == 3 ? 0.25 : 0.10, w == 3 ? 0.70 : 0.38), lv, g); break;
+        case 2: addPh(p, pt[1].evs, 0.0, lv, g); break;
+        case 3: addPh(p, pt[2].evs, 0.0, lv, g); break;
+        case 4: addPh(p, pt[3].evs, 0.0, lv * 0.9, g); break;
+        case 5: addPh(p, magOutEvs(), 0.0, lv, g); addPh(p, magInEvs(), g.range(0.35, 0.80), lv, g); break;
+        case 6: addPh(p, magInEvs(), 0.0, lv, g); break;
+        case 7: addPh(p, magOutEvs(), 0.0, lv, g); break;
+        case 8: addPh(p, parts(4)[1].evs, 0.0, lv, g); break;
+        case 9: { const int n = 1 + (int) (g.uni() * 3.0); double t = 0; for (int k = 0; k < n; ++k) { addPh(p, shellLoadEvs(), t, lv, g); t += g.range(0.36, 0.52); } break; }
+        default: addPh(p, parts(4)[0].evs, 0.0, lv, g); break;
+    }
+    double lead = 0.0, last = 0.0; // a sliding noise starts before its click: move the phrase so nothing begins before 0
+    for (const Ev& e : p.evs) { lead = std::max(lead, e.rubMs * 0.001 - e.t); last = std::max(last, e.t); }
+    for (Ev& e : p.evs) e.t += lead;
+    p.dur = last + lead + 0.05;
+    return p;
+}
+// which actions a weapon group has, and how likely each is (what = 0..10, see makePhrase). The chosen part is favoured.
+inline void poolWeights(int mode, int part, double* w, int& weapon)
+{
+    static const double wp[4][11] = {
+        { 2.0, 3.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 0.0, 0.0 },   // pistol
+        { 2.0, 3.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 0.0, 0.0 },   // rifle
+        { 1.0, 4.0, 1.0, 1.0, 2.0, 0.0, 0.0, 0.0, 1.0, 3.0, 0.0 },   // shotgun
+        { 2.0, 4.0, 1.0, 1.0, 2.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0 } }; // sniper
+    for (int k = 0; k < 11; ++k) w[k] = 0.0;
+    weapon = 0;
+    if (mode >= 0 && mode <= 3)
+    {
+        weapon = mode;
+        for (int k = 0; k < 11; ++k) w[k] = wp[mode][k];
+        static const int fav[4] = { 0, 2, 3, 4 };  // STRIKER, BACK, FORWARD, BRASS
+        w[fav[std::max(0, std::min(3, part))]] *= 4.0;
+    }
+    else if (mode == 4) // OTHER: grenade pin, safety, magazine
+    {
+        w[10] = 1.0; w[8] = 1.0; w[5] = 1.0; w[6] = 0.5; w[7] = 0.5;
+        w[part == 0 ? 10 : part == 1 ? 8 : 5] *= 4.0;
+    }
+    else // RELOAD: PISTOL / RIFLE / SHOTGUN
+    {
+        weapon = std::max(0, std::min(2, part));
+        if (weapon == 2) { w[9] = 4.0; w[1] = 3.0; w[2] = 1.0; w[3] = 1.0; w[0] = 0.5; }
+        else { w[5] = 4.0; w[6] = 1.0; w[7] = 1.0; w[1] = 2.0; w[2] = 1.0; w[3] = 1.0; w[8] = 0.5; }
+    }
+}
+inline int pickWhat(const double* wt, Rng& g, int notThis)
+{
+    double tot = 0; for (int k = 0; k < 11; ++k) if (k != notThis) tot += wt[k];
+    if (tot <= 0.0) { for (int k = 0; k < 11; ++k) tot += wt[k]; notThis = -1; }
+    double r = g.uni() * tot;
+    for (int k = 0; k < 11; ++k) { if (k == notThis || wt[k] <= 0.0) continue; r -= wt[k]; if (r <= 0.0) return k; }
+    for (int k = 10; k >= 0; --k) if (wt[k] > 0.0) return k;
+    return 0;
+}
+// A run of the sounds of the chosen weapon only, exactly D seconds long: phrases in random order with random pauses.
+inline std::vector<Ev> handlingSeq(int mode, int part, double D, uint64_t seed, std::vector<double>* cuts = nullptr)
+{
+    Rng g(seed);
+    double wt[11]; int weapon = 0;
+    poolWeights(mode, part, wt, weapon);
+    std::vector<Phrase> ph;
+    double sum = 0.0;
+    int lastWhat = -1;
+    for (int guard = 0; guard < 60; ++guard)
+    {
+        bool took = false;
+        for (int tries = 0; tries < 14 && !took; ++tries)
+        {
+            const int what = pickWhat(wt, g, lastWhat);
+            Phrase p = makePhrase(weapon, what, g);
+            if (sum + p.dur + 0.10 * (double) ph.size() <= D) { ph.push_back(p); sum += p.dur; lastWhat = what; took = true; }
+        }
+        if (!took) break;
+        const double n = (double) ph.size();
+        if (n >= 2.0 && (D - sum) / (n - 1.0) < 0.45) break; // enough: the pauses are now short enough to sound human
+    }
+    if (ph.empty()) ph.push_back(makePhrase(weapon, pickWhat(wt, g, -1), g));
+    std::vector<double> gap(ph.size() > 1 ? ph.size() - 1 : 0);
+    double wsum = 0; for (double& x : gap) { x = 0.35 + 1.6 * g.uni() * g.uni(); wsum += x; }
+    const double room = std::max(0.08 * (double) gap.size(), D - sum);
+    std::vector<Ev> out;
+    double cur = 0.0;
+    for (size_t i = 0; i < ph.size(); ++i)
+    {
+        for (Ev e : ph[i].evs) { e.t += cur; out.push_back(e); }
+        cur += ph[i].dur;
+        if (i < gap.size())
+        {
+            const double gp = room * gap[i] / wsum;
+            if (cuts) cuts->push_back(cur + 0.5 * gp); // the middle of the pause: here one phrase hands over to the next
+            cur += gp;
+        }
+    }
+    return out;
+}
+
 // one click into one channel (ch 0 / 1: tiny differences, so the click has a little width)
 inline void addEvent(std::vector<double>& y, const Ev& e, double R, double b, int ch, uint64_t seed)
 {
     Rng rng(seed);
+    // every single part has its own balance: some are crisp and airy, some are dull and heavy (real ones differ a lot)
+    const double airF = e.air * (0.40 + 1.20 * rng.uni()), clackF = e.clack * (0.65 + 0.90 * rng.uni());
     const double sb = 0.82 + 0.36 * b;                        // BRIGHT moves every pitch a little
     const size_t N = y.size();
     const size_t s0 = (size_t) std::max(0.0, e.t * R);
@@ -332,7 +488,7 @@ inline void addEvent(std::vector<double>& y, const Ev& e, double R, double b, in
         {
             const double t = (double) k / R;
             const double x = 0.78 * common.gauss() + 0.45 * own.gauss();
-            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 2.0 + 0.0012) * (1.0 - ex(t, 0.00002)) * e.lvl * e.nLvl * 1.2 * (0.5 + 0.5 * e.hard);
+            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 2.0 + 0.0012) * (1.0 - ex(t, 0.00002)) * e.lvl * e.nLvl * 1.2 * airF * (0.5 + 0.5 * e.hard);
         }
     }
     // 2c. the clack: real parts have a lot of energy at 1-3 kHz (the metal body of the part), short and dry
@@ -344,7 +500,7 @@ inline void addEvent(std::vector<double>& y, const Ev& e, double R, double b, in
         {
             const double t = (double) k / R;
             const double x = 0.78 * common.gauss() + 0.45 * own.gauss();
-            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 3.5 + 0.002) * (1.0 - ex(t, 0.00004)) * e.lvl * e.nLvl * 2.2;
+            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 3.5 + 0.002) * (1.0 - ex(t, 0.00004)) * e.lvl * e.nLvl * 2.2 * clackF;
         }
     }
     // 3. the knock: a damped sine that falls a little in pitch
@@ -398,7 +554,7 @@ inline const char* mechModeName(int m) { return mechimpl::modeName(m); }
 inline int mechPartCount(int mode) { return mechimpl::partCount(mode); }
 inline const char* mechPartName(int mode, int part) { return mechimpl::partName(mode, part); }
 
-inline SynthOut synthMech(int var, float bright, int mode, int part, double sr, int micro = 0, double amt = 0.0)
+inline SynthOut synthMech(int var, float bright, float length, int mode, int part, double sr, int micro = 0, double amt = 0.0)
 {
     using namespace synthimpl;
     using namespace mechimpl;
@@ -412,6 +568,11 @@ inline SynthOut synthMech(int var, float bright, int mode, int part, double sr, 
 
     const Script sc = script(mode, part);
     std::vector<Ev> evs = sc.evs;
+    // LENGTH (1 ... 4 s): the sound is a random run of this weapon's own handling sounds, exactly that long
+    const double Lk = std::min(1.0, std::max(0.0, (double) length)), D = 1.0 + 3.0 * Lk;
+    std::vector<double> cuts;
+    evs = handlingSeq(mode, part, D, (uint64_t) (var * 1009 + mode * 211 + part * 77 + (int) std::lround(Lk * 32.0) * 131 + 17), &cuts);
+    const double dCap = D + 0.12; // never longer than LENGTH says (the last ring is cut softly)
     double tEnd = 0;
     for (size_t i = 0; i < evs.size(); ++i)
     {
@@ -431,7 +592,7 @@ inline SynthOut synthMech(int var, float bright, int mode, int part, double sr, 
         }
         tEnd = std::max(tEnd, e.t + std::min(0.7, e.tauRes * 8.0));
     }
-    const size_t N = (size_t) (R * std::min(1.0, tEnd + 0.06));
+    const size_t N = (size_t) (R * std::min(dCap, tEnd + 0.06));
     std::vector<double> yl(N, 0.0), yr(N, 0.0);
     for (int ch = 0; ch < 2; ++ch)
     {
@@ -442,7 +603,33 @@ inline SynthOut synthMech(int var, float bright, int mode, int part, double sr, 
         for (auto& v : y) v = lp.process(hp2.process(hp.process(v)));
         for (auto& v : y) v = std::atan(1.7 * v) / 1.7; // a firm, soft clip: fat, with no hard edges
     }
-    return finish(yl, yr, sr, -25.0, 0.26 * std::pow(10.0, sc.db / 20.0), 1.0);
+    // every phrase of the run is brought to the same loudness (the loudest peak of its stretch), so nothing jumps out or
+    // falls away; the gain changes smoothly in the middle of the pauses
+    if (!cuts.empty())
+    {
+        std::vector<size_t> edge; edge.push_back(0);
+        for (double c : cuts) edge.push_back(std::min(N, (size_t) (c * R)));
+        edge.push_back(N);
+        std::vector<double> pk(edge.size() - 1, 0.0), gn(edge.size() - 1, 1.0);
+        for (size_t s = 0; s + 1 < edge.size(); ++s)
+            for (size_t i = edge[s]; i < edge[s + 1]; ++i) pk[s] = std::max(pk[s], std::max(std::fabs(yl[i]), std::fabs(yr[i])));
+        std::vector<double> sorted(pk); std::sort(sorted.begin(), sorted.end());
+        const double target = sorted[sorted.size() / 2]; // the typical phrase sets the level
+        for (size_t s = 0; s < pk.size(); ++s) gn[s] = pk[s] > 1e-9 ? std::min(2.0, std::max(0.5, target / pk[s])) : 1.0;
+        std::vector<double> g(N, 1.0);
+        const size_t half = (size_t) (0.040 * R); // the change takes place over 80 ms around the cut
+        for (size_t s = 0; s < gn.size(); ++s)
+        {
+            for (size_t i = edge[s]; i < edge[s + 1]; ++i) g[i] = gn[s];
+            if (s + 1 < gn.size())
+            {
+                const size_t c = edge[s + 1], a = c > half ? c - half : 0, b = std::min(N, c + half);
+                for (size_t i = a; i < b; ++i) { const double x = (double) (i - a) / (double) std::max<size_t>(1, b - a); const double w = 0.5 - 0.5 * std::cos(kPi * x); g[i] = gn[s] * (1.0 - w) + gn[s + 1] * w; }
+            }
+        }
+        for (size_t i = 0; i < N; ++i) { yl[i] *= g[i]; yr[i] *= g[i]; }
+    }
+    return finish(yl, yr, sr, -25.0, 0.26, 1.0);
 }
 
 // ------------------------------------------------------------------------------------------ BODY

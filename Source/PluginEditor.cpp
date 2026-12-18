@@ -5,8 +5,8 @@ using namespace ui;
 namespace
 {
 const char* kHintTitle[pFxBase] = {
-    "PUNCH", "KICK", "KICK  \xc2\xb7  TUNE", "MECHANISM", "MECHANISM  \xc2\xb7  BRIGHT", "MECHANISM  \xc2\xb7  WIDTH",
-    "BODY", "BODY  \xc2\xb7  WIDTH", "TAIL", "TAIL  \xc2\xb7  SIZE", "TAIL  \xc2\xb7  WIDTH", "DISTANCE", "GLUE", "MIX"
+    "PUNCH", "KICK", "KICK  \xc2\xb7  TUNE", "MECHANISM", "MECHANISM  \xc2\xb7  BRIGHT", "MECHANISM  \xc2\xb7  WIDTH", "MECHANISM  \xc2\xb7  LENGTH",
+    "BODY", "BODY  \xc2\xb7  WIDTH", "TAIL", "TAIL  \xc2\xb7  SIZE", "TAIL  \xc2\xb7  WIDTH", "TAIL  \xc2\xb7  LENGTH", "DISTANCE", "GLUE", "MIX"
 };
 const char* kHintText[pFxBase] = {
     "Makes the hit of your shot harder and sharper.",
@@ -15,11 +15,13 @@ const char* kHintText[pFxBase] = {
     "The clicks and clacks of the weapon's moving parts. Pick the weapon type in the sound box.",
     "Left = duller, softer metal.  Right = brighter, sharper clicks.",
     "Left = narrow (mono).  Middle = natural.  Right = extra wide.",
+    "How long the mechanism sound runs: 1 to 4 seconds. Longer = more handling sounds of the chosen weapon, in a random order.",
     "Adds meat in the middle, so thin shots sound fuller.",
     "Left = narrow (mono).  Middle = natural.  Right = extra wide.",
     "Adds the echo and room that follows the shot.",
     "Small = tight room.  Large = big open space with a long echo.",
     "Left = narrow (mono).  Middle = natural.  Right = extra wide.",
+    "How long the tail runs: 1 to 5 seconds.",
     "Moves the shot away from you: quieter, duller, later, more echo.",
     "Squeezes all layers into one solid shot. Higher = tighter and louder.",
     "Blend between your original shot (left) and the processed sound (right)."
@@ -30,9 +32,9 @@ juce::Colour hintColourFor(int idx)
     if (idx < 0) return kAccent;
     if (idx <= pPunch) return kPunch;
     if (idx <= pKickTune) return kKick;
-    if (idx <= pCrackWidth) return kCrack;
+    if (idx <= pCrackLen) return kCrack;
     if (idx <= pBodyWidth) return kBody;
-    if (idx <= pTailWidth) return kTail;
+    if (idx <= pTailLen) return kTail;
     if (idx == pDistance) return kDist;
     return kGlue;
 }
@@ -835,9 +837,9 @@ ModuleCard::ModuleCard(ShotgunProcessor& p, Kind k, std::function<void(int)> hov
     {
         case Punch: add(pPunch, "PUNCH", true); break;
         case Kick: add(pKick, "KICK", true); add(pKickTune, "TUNE", false); break;
-        case Crack: add(pCrack, "MECHANISM", true); add(pCrackBright, "BRIGHT", false); add(pCrackWidth, "WIDTH", false); break;
+        case Crack: add(pCrack, "MECHANISM", true); add(pCrackBright, "BRIGHT", false); add(pCrackWidth, "WIDTH", false); add(pCrackLen, "LENGTH", false); knobs[knobs.size() - 1]->format = [](double x) { return juce::String(1.0 + 3.0 * x, 1) + " s"; }; break;
         case Body: add(pBody, "BODY", true); add(pBodyWidth, "WIDTH", false); break;
-        case Tail: add(pTail, "TAIL", true); add(pTailSize, "SIZE", false); add(pTailWidth, "WIDTH", false); break;
+        case Tail: add(pTail, "TAIL", true); add(pTailSize, "SIZE", false); add(pTailWidth, "WIDTH", false); add(pTailLen, "LENGTH", false); knobs[knobs.size() - 1]->format = [](double x) { return juce::String(1.0 + 4.0 * x, 1) + " s"; }; break;
         case Distance: add(pDistance, "DISTANCE", true); break;
         case Glue: add(pGlue, "GLUE", true); break;
     }
@@ -863,7 +865,8 @@ void ModuleCard::resized()
         for (int j = 0; j < n; ++j)
         {
             const int bw = KnobBox::widthFor(false);
-            const int x = (int) std::lround((double) w * 0.5 + ((double) j - (double) (n - 1) * 0.5) * (double) bw) - bw / 2;
+            const double step = std::min((double) bw, ((double) w - 8.0) / (double) n); // three small knobs must fit in the card
+            const int x = (int) std::lround((double) w * 0.5 + ((double) j - (double) (n - 1) * 0.5) * step) - bw / 2;
             knobs[j + 1]->setBounds(x, 228, bw, KnobBox::heightFor(false));
         }
     }
@@ -1487,7 +1490,7 @@ void MainPanel::paint(juce::Graphics& g)
     const int ms = (int) std::lround((double) proc.getLatencySamples() * 1000.0 / sr);
     g.setFont(font(10.0f));
     g.drawText("LATENCY  " + juce::String(ms) + " ms", 940, 28, 136, 14, juce::Justification::centredRight, false);
-    g.drawText("BUILD 23", 940, 44, 136, 14, juce::Justification::centredRight, false);
+    g.drawText("BUILD 35", 940, 44, 136, 14, juce::Justification::centredRight, false);
 
     // hint bar
     const juce::Rectangle<float> hb(24.0f, 768.0f, 1052.0f, 28.0f);
