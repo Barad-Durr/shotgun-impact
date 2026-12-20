@@ -166,6 +166,7 @@ struct Ev
     double nHz = 3500, nTau = 0.002, nLvl = 1.0;    // the crunch
     double fRes = 1500, tauRes = 0.02, resLvl = 0.4; // the ring
     double rubMs = 0, rubHz = 2000, rubLvl = 0.0;   // sliding noise that ENDS at t (it starts rubMs earlier)
+    double mass = 0.0;                              // 0 a light click ... 1 a heavy steel part slamming home (low thump + housing thud)
     double air = 1.0, clack = 1.0;                  // the weight of the part: heavy ones have less air and more metal body, light ones the opposite
 };
 
@@ -206,12 +207,12 @@ inline Cal caliberOf(int mode)
 inline std::vector<Ev> brass(const Cal& c, double t0)
 {
     std::vector<Ev> v;
-    double t = t0, gap = 0.040, lv = c.lvl, f = c.f;
-    for (int k = 0; k < 5; ++k)
+    double t = t0, gap = 0.085, lv = c.lvl, f = c.f;
+    for (int k = 0; k < 4; ++k)
     {
         if (c.plastic) { Ev e = click(t, lv, 0.45, 650.0 * (1.0 + 0.05 * k), 0.011, 2400, 0.003, f * (1.0 + 0.03 * k), c.tau * 0.5, 0.45); e.bodyLvl = 1.1; v.push_back(e); }
         else v.push_back(ping(t, lv, f * (1.0 + 0.025 * std::sin(1.7 * k + 1.0)), c.tau));
-        t += gap; gap *= 0.62; lv *= 0.56;
+        t += gap; gap *= 0.68; lv *= 0.50;
     }
     return v;
 }
@@ -346,75 +347,130 @@ inline void addPh(Phrase& p, std::vector<Ev> src, double at, double lvl, Rng& g)
     }
 }
 // what: 0 striker, 1 back+forward (rack / bolt / pump / charge), 2 back, 3 forward, 4 casing falls, 5 magazine change,
-//       6 magazine in, 7 magazine out, 8 safety, 9 shells loaded one by one, 10 grenade pin
+//       6 magazine in, 7 magazine out, 8 safety, 9 shells loaded one by one, 10 grenade pin, 11 handling (the hands grab and
+//       shift the weapon, loose parts rattle a little)
+// Timing follows real handling: a slide is pulled for 0.1-0.3 s before it stops, a magazine is pushed in and then slapped
+// home a moment later, there are always breaths between the actions.
+constexpr int kAct = 12;
+inline Ev weighted(Ev e, double mass) { e.mass = mass; return e; }
+inline Ev grab(double t, double lvl, Rng& g) // soft hand / glove on the weapon: a low rub that ends in a dull touch
+{
+    Ev e = rubbed(click(t, lvl, 0.35, 200, 0.012, 1600, 0.004, 700, 0.02, 0.10), g.range(220, 480), g.range(450, 850), 1.3);
+    e.nLvl = 0.25; e.bodyLvl = 0.5; e.mass = 0.30; e.air = 0.2; return e;
+}
 inline Phrase makePhrase(int w, int what, Rng& g)
 {
     Phrase p;
     const std::vector<Part> pt = parts(w);
     const double lv = 0.85 + 0.15 * g.uni();
+    const double heavy = w == 0 ? 0.65 : w == 2 ? 1.0 : 0.85; // a pistol is lighter than a rifle or a shotgun
+    auto back = [&](double at) {
+        std::vector<Ev> v = pt[1].evs;
+        v[0].rubMs = w == 2 ? g.range(90, 160) : w == 3 ? g.range(200, 320) : g.range(110, 260);
+        v[0].rubLvl = std::max(v[0].rubLvl, 0.40); v[0].rubHz *= 0.8;
+        for (auto& e : v) e.mass = 0.45 * heavy;
+        addPh(p, v, at, lv, g); };
+    auto fwd = [&](double at) {
+        std::vector<Ev> v = pt[2].evs;
+        v[0].rubMs = w == 2 ? g.range(80, 150) : w == 3 ? g.range(160, 260) : g.range(50, 120);
+        v[0].rubLvl = std::max(v[0].rubLvl, 0.30); v[0].rubHz *= 0.8;
+        v[0].mass = 0.95 * heavy; for (size_t k = 1; k < v.size(); ++k) v[k].mass = 0.3;
+        addPh(p, v, at, lv * 1.05, g); };
+    auto magOut = [&](double at) {
+        addPh(p, { weighted(click(0, 0.45, 0.85, 700, 0.004, 3600, 0.0012, 2400, 0.010, 0.35), 0.15) }, at, lv, g); // release button
+        const double t1 = at + g.range(0.06, 0.16) + 0.2;
+        Ev sl = rubbed(click(0, 0.70, 0.65, 230, 0.012, 2200, 0.0035, 900, 0.025, 0.40), g.range(150, 280), 1300, 0.55);
+        sl.mass = 0.45 * heavy; addPh(p, { sl }, t1, lv, g);
+        if (g.uni() < 0.4) { Ev d = click(0, 0.65, 0.40, 160, 0.020, 1500, 0.004, 600, 0.03, 0.25); d.mass = 1.0; d.air = 0.15; addPh(p, { d }, t1 + g.range(0.30, 0.55), lv, g); } };
+    auto magIn = [&](double at) {
+        Ev ins = rubbed(click(0, 0.85, 0.65, 190, 0.013, 2300, 0.0032, 850, 0.028, 0.50), g.range(100, 200), 1400, 0.50);
+        ins.mass = 0.6 * heavy;
+        Ev slap = click(0, 1.0, 0.70, 170, 0.016, 2600, 0.0030, 800, 0.030, 0.55); slap.mass = 1.0 * heavy; slap.air = 0.5;
+        addPh(p, { ins }, at + 0.2, lv, g);
+        addPh(p, { slap }, at + 0.2 + g.range(0.08, 0.20), lv * 1.05, g); };
     switch (what)
     {
-        case 0: addPh(p, pt[0].evs, 0.0, lv, g); break;
-        case 1: addPh(p, pt[1].evs, 0.0, lv, g); addPh(p, pt[2].evs, g.range(w == 3 ? 0.25 : 0.10, w == 3 ? 0.70 : 0.38), lv, g); break;
-        case 2: addPh(p, pt[1].evs, 0.0, lv, g); break;
-        case 3: addPh(p, pt[2].evs, 0.0, lv, g); break;
-        case 4: addPh(p, pt[3].evs, 0.0, lv * 0.9, g); break;
-        case 5: addPh(p, magOutEvs(), 0.0, lv, g); addPh(p, magInEvs(), g.range(0.35, 0.80), lv, g); break;
-        case 6: addPh(p, magInEvs(), 0.0, lv, g); break;
-        case 7: addPh(p, magOutEvs(), 0.0, lv, g); break;
-        case 8: addPh(p, parts(4)[1].evs, 0.0, lv, g); break;
-        case 9: { const int n = 1 + (int) (g.uni() * 3.0); double t = 0; for (int k = 0; k < n; ++k) { addPh(p, shellLoadEvs(), t, lv, g); t += g.range(0.36, 0.52); } break; }
+        case 0:
+            if (g.uni() < 0.4) addPh(p, { grab(0.5, 0.30, g) }, 0.0, lv, g);
+            { auto v = pt[0].evs; for (auto& e : v) e.mass = 0.30; addPh(p, v, p.evs.empty() ? 0.0 : g.range(0.65, 0.95), lv, g); }
+            break;
+        case 1: back(0.0); fwd(g.range(w == 3 ? 0.45 : 0.22, w == 3 ? 0.90 : 0.55)); break;
+        case 2: back(0.0); break;
+        case 3: fwd(0.0); break;
+        case 4: { auto v = pt[3].evs; for (auto& e : v) e.mass = 0.08; addPh(p, v, 0.0, lv * 0.8, g); break; }
+        case 5: magOut(0.0); if (g.uni() < 0.5) addPh(p, { grab(0.0, 0.25, g) }, g.range(0.75, 0.95), lv, g); magIn(g.range(0.95, 1.50)); break;
+        case 6: magIn(0.0); break;
+        case 7: magOut(0.0); break;
+        case 8: { auto v = parts(4)[1].evs; for (auto& e : v) e.mass = 0.15; addPh(p, v, 0.0, lv * 0.85, g); break; }
+        case 9:
+        {
+            const int n = 1 + (int) (g.uni() * 3.0); double t = 0;
+            for (int k = 0; k < n; ++k)
+            {
+                std::vector<Ev> v = shellLoadEvs(); v[0].rubMs = g.range(80, 150); v[0].mass = 0.35; v[1].mass = 0.45;
+                addPh(p, v, t, lv, g); t += g.range(0.45, 0.70);
+            }
+            break;
+        }
+        case 11:
+        {
+            addPh(p, { grab(0.0, 0.32, g) }, 0.0, lv, g);
+            const int n = 1 + (int) (g.uni() * 3.0); double t = g.range(0.05, 0.25);
+            for (int k = 0; k < n; ++k) { Ev r = click(0, 0.16 + 0.08 * g.uni(), 0.7, 450, 0.005, 3000, 0.0015, 1500 + 900 * g.uni(), 0.012, 0.3); r.mass = 0.15; addPh(p, { r }, t, lv, g); t += g.range(0.035, 0.08); }
+            if (g.uni() < 0.5) addPh(p, { grab(0.0, 0.22, g) }, t + g.range(0.25, 0.5), lv, g);
+            break;
+        }
         default: addPh(p, parts(4)[0].evs, 0.0, lv, g); break;
     }
     double lead = 0.0, last = 0.0; // a sliding noise starts before its click: move the phrase so nothing begins before 0
     for (const Ev& e : p.evs) { lead = std::max(lead, e.rubMs * 0.001 - e.t); last = std::max(last, e.t); }
     for (Ev& e : p.evs) e.t += lead;
-    p.dur = last + lead + 0.05;
+    p.dur = last + lead + 0.10;
     return p;
 }
 // which actions a weapon group has, and how likely each is (what = 0..10, see makePhrase). The chosen part is favoured.
 inline void poolWeights(int mode, int part, double* w, int& weapon)
 {
-    static const double wp[4][11] = {
-        { 2.0, 3.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 0.0, 0.0 },   // pistol
-        { 2.0, 3.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 0.0, 0.0 },   // rifle
-        { 1.0, 4.0, 1.0, 1.0, 2.0, 0.0, 0.0, 0.0, 1.0, 3.0, 0.0 },   // shotgun
-        { 2.0, 4.0, 1.0, 1.0, 2.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0 } }; // sniper
-    for (int k = 0; k < 11; ++k) w[k] = 0.0;
+    static const double wp[4][kAct] = {
+        { 1.5, 3.0, 1.0, 1.0, 1.0, 2.5, 1.0, 1.0, 0.8, 0.0, 0.0, 1.5 },   // pistol
+        { 1.5, 3.0, 1.0, 1.0, 1.0, 2.5, 1.0, 1.0, 0.8, 0.0, 0.0, 1.5 },   // rifle
+        { 1.0, 4.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.8, 3.0, 0.0, 1.5 },   // shotgun
+        { 1.5, 4.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.8, 0.0, 0.0, 1.5 } }; // sniper
+    for (int k = 0; k < kAct; ++k) w[k] = 0.0;
     weapon = 0;
     if (mode >= 0 && mode <= 3)
     {
         weapon = mode;
-        for (int k = 0; k < 11; ++k) w[k] = wp[mode][k];
+        for (int k = 0; k < kAct; ++k) w[k] = wp[mode][k];
         static const int fav[4] = { 0, 2, 3, 4 };  // STRIKER, BACK, FORWARD, BRASS
         w[fav[std::max(0, std::min(3, part))]] *= 4.0;
     }
     else if (mode == 4) // OTHER: grenade pin, safety, magazine
     {
-        w[10] = 1.0; w[8] = 1.0; w[5] = 1.0; w[6] = 0.5; w[7] = 0.5;
+        w[10] = 1.0; w[8] = 1.0; w[5] = 1.0; w[6] = 0.5; w[7] = 0.5; w[11] = 0.6;
         w[part == 0 ? 10 : part == 1 ? 8 : 5] *= 4.0;
     }
     else // RELOAD: PISTOL / RIFLE / SHOTGUN
     {
         weapon = std::max(0, std::min(2, part));
-        if (weapon == 2) { w[9] = 4.0; w[1] = 3.0; w[2] = 1.0; w[3] = 1.0; w[0] = 0.5; }
-        else { w[5] = 4.0; w[6] = 1.0; w[7] = 1.0; w[1] = 2.0; w[2] = 1.0; w[3] = 1.0; w[8] = 0.5; }
+        if (weapon == 2) { w[9] = 4.0; w[1] = 3.0; w[2] = 1.0; w[3] = 1.0; w[0] = 0.5; w[11] = 1.0; }
+        else { w[5] = 4.0; w[6] = 1.0; w[7] = 1.0; w[1] = 2.0; w[2] = 1.0; w[3] = 1.0; w[8] = 0.5; w[11] = 1.0; }
     }
 }
 inline int pickWhat(const double* wt, Rng& g, int notThis)
 {
-    double tot = 0; for (int k = 0; k < 11; ++k) if (k != notThis) tot += wt[k];
-    if (tot <= 0.0) { for (int k = 0; k < 11; ++k) tot += wt[k]; notThis = -1; }
+    double tot = 0; for (int k = 0; k < kAct; ++k) if (k != notThis) tot += wt[k];
+    if (tot <= 0.0) { for (int k = 0; k < kAct; ++k) tot += wt[k]; notThis = -1; }
     double r = g.uni() * tot;
-    for (int k = 0; k < 11; ++k) { if (k == notThis || wt[k] <= 0.0) continue; r -= wt[k]; if (r <= 0.0) return k; }
-    for (int k = 10; k >= 0; --k) if (wt[k] > 0.0) return k;
+    for (int k = 0; k < kAct; ++k) { if (k == notThis || wt[k] <= 0.0) continue; r -= wt[k]; if (r <= 0.0) return k; }
+    for (int k = kAct - 1; k >= 0; --k) if (wt[k] > 0.0) return k;
     return 0;
 }
 // A run of the sounds of the chosen weapon only, exactly D seconds long: phrases in random order with random pauses.
 inline std::vector<Ev> handlingSeq(int mode, int part, double D, uint64_t seed, std::vector<double>* cuts = nullptr)
 {
     Rng g(seed);
-    double wt[11]; int weapon = 0;
+    double wt[kAct]; int weapon = 0;
     poolWeights(mode, part, wt, weapon);
     std::vector<Phrase> ph;
     double sum = 0.0;
@@ -426,15 +482,15 @@ inline std::vector<Ev> handlingSeq(int mode, int part, double D, uint64_t seed, 
         {
             const int what = pickWhat(wt, g, lastWhat);
             Phrase p = makePhrase(weapon, what, g);
-            if (sum + p.dur + 0.10 * (double) ph.size() <= D) { ph.push_back(p); sum += p.dur; lastWhat = what; took = true; }
+            if (sum + p.dur + 0.25 * (double) ph.size() <= D) { ph.push_back(p); sum += p.dur; lastWhat = what; took = true; }
         }
         if (!took) break;
         const double n = (double) ph.size();
-        if (n >= 2.0 && (D - sum) / (n - 1.0) < 0.45) break; // enough: the pauses are now short enough to sound human
+        if (n >= 2.0 && (D - sum) / (n - 1.0) < 0.40) break; // enough: the pauses are now short enough to sound human
     }
     if (ph.empty()) ph.push_back(makePhrase(weapon, pickWhat(wt, g, -1), g));
     std::vector<double> gap(ph.size() > 1 ? ph.size() - 1 : 0);
-    double wsum = 0; for (double& x : gap) { x = 0.35 + 1.6 * g.uni() * g.uni(); wsum += x; }
+    double wsum = 0; for (double& x : gap) { x = 0.5 + 1.0 * g.uni(); wsum += x; }
     const double room = std::max(0.08 * (double) gap.size(), D - sum);
     std::vector<Ev> out;
     double cur = 0.0;
@@ -470,7 +526,7 @@ inline void addEvent(std::vector<double>& y, const Ev& e, double R, double b, in
     // 2. the crunch: noise through a band around nHz, a very fast attack and a short decay
     {
         Rng common(seed * 7 + 1), own(seed * 13 + (uint64_t) ch + 5);
-        BQ bp, hp; bp.set(2, e.nHz * sb * 1.25, 0.55, R); hp.set(1, std::max(1000.0, e.nHz * sb * 0.4), 0.7071, R);
+        BQ bp, hp; bp.set(2, e.nHz * sb * 0.95, 0.55, R); hp.set(1, std::max(800.0, e.nHz * sb * 0.3), 0.7071, R);
         const size_t n = (size_t) (std::min(0.08, e.nTau * 16.0) * R);
         for (size_t k = 0; k < n && s0 + k < N; ++k)
         {
@@ -482,13 +538,13 @@ inline void addEvent(std::vector<double>& y, const Ev& e, double R, double b, in
     // 2b. air: the real parts are very bright, a lot of energy sits at 6-12 kHz
     {
         Rng common(seed * 11 + 2), own(seed * 17 + (uint64_t) ch + 6);
-        BQ bp, hp; bp.set(2, 8200.0 * sb, 0.6, R); hp.set(1, 4500.0, 0.7071, R);
+        BQ bp, hp; bp.set(2, 6800.0 * sb, 0.6, R); hp.set(1, 4000.0, 0.7071, R);
         const size_t n = (size_t) (std::min(0.05, e.nTau * 12.0 + 0.004) * R);
         for (size_t k = 0; k < n && s0 + k < N; ++k)
         {
             const double t = (double) k / R;
             const double x = 0.78 * common.gauss() + 0.45 * own.gauss();
-            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 2.0 + 0.0012) * (1.0 - ex(t, 0.00002)) * e.lvl * e.nLvl * 1.2 * airF * (0.5 + 0.5 * e.hard);
+            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 2.0 + 0.0012) * (1.0 - ex(t, 0.00002)) * e.lvl * e.nLvl * 0.50 * airF * (0.5 + 0.5 * e.hard);
         }
     }
     // 2c. the clack: real parts have a lot of energy at 1-3 kHz (the metal body of the part), short and dry
@@ -500,7 +556,7 @@ inline void addEvent(std::vector<double>& y, const Ev& e, double R, double b, in
         {
             const double t = (double) k / R;
             const double x = 0.78 * common.gauss() + 0.45 * own.gauss();
-            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 3.5 + 0.002) * (1.0 - ex(t, 0.00004)) * e.lvl * e.nLvl * 2.2 * clackF;
+            y[s0 + k] += hp.process(bp.process(x)) * ex(t, e.nTau * 3.5 + 0.002) * (1.0 - ex(t, 0.00004)) * e.lvl * e.nLvl * 3.0 * clackF;
         }
     }
     // 3. the knock: a damped sine that falls a little in pitch
@@ -513,7 +569,30 @@ inline void addEvent(std::vector<double>& y, const Ev& e, double R, double b, in
             const double t = (double) k / R;
             const double f = f0 * (1.0 + 0.22 * ex(t, 0.0035));
             ph += 2.0 * kPi * f / R;
-            y[s0 + k] += std::sin(ph) * ex(t, e.tauBody) * (1.0 - ex(t, 0.00015)) * e.lvl * e.bodyLvl * 0.55;
+            y[s0 + k] += std::sin(ph) * ex(t, e.tauBody) * (1.0 - ex(t, 0.00015)) * e.lvl * e.bodyLvl * 0.45;
+        }
+    }
+    // 3b. the weight: a heavy part slamming home moves the whole weapon. Two low damped modes with a falling pitch
+    // (the receiver and the hand) and a short dull thud of the housing around 500-900 Hz.
+    if (e.mass > 0.0)
+    {
+        const double m = std::min(1.0, e.mass), fM = (250.0 - 120.0 * m) * (0.9 + 0.2 * rng.uni()) * (ch == 0 ? 1.0 : 1.006);
+        const double tM = 0.016 + 0.030 * m;
+        double p1 = 0, p2 = 0;
+        const size_t n = (size_t) (std::min(0.25, tM * 7.0) * R);
+        for (size_t k = 0; k < n && s0 + k < N; ++k)
+        {
+            const double t = (double) k / R, f = fM * (1.0 + 0.35 * ex(t, 0.006));
+            p1 += 2.0 * kPi * f / R; p2 += 2.0 * kPi * f * 2.31 / R;
+            y[s0 + k] += (std::sin(p1) * ex(t, tM) + 0.45 * std::sin(p2) * ex(t, tM * 0.55)) * (1.0 - ex(t, 0.0004)) * e.lvl * m * 0.20;
+        }
+        Rng c2(seed * 41 + 4), o2(seed * 43 + (uint64_t) ch + 8);
+        BQ bp; bp.set(2, (520.0 + 380.0 * (1.0 - m)) * (0.9 + 0.2 * rng.uni()), 1.3, R);
+        const size_t n2 = (size_t) (0.06 * R);
+        for (size_t k = 0; k < n2 && s0 + k < N; ++k)
+        {
+            const double t = (double) k / R;
+            y[s0 + k] += bp.process(0.8 * c2.gauss() + 0.4 * o2.gauss()) * ex(t, 0.008 + 0.010 * m) * (1.0 - ex(t, 0.0002)) * e.lvl * m * 2.4;
         }
     }
     // 4. the ring: free-bar modes
@@ -599,7 +678,7 @@ inline SynthOut synthMech(int var, float bright, float length, int mode, int par
         std::vector<double>& y = ch == 0 ? yl : yr;
         for (size_t i = 0; i < evs.size(); ++i)
             addEvent(y, evs[i], R, b, ch, (uint64_t) (var * 101 + mode * 7919 + part * 1301 + (int) i * 613 + micro * 57 + 11));
-        BQ hp, hp2, lp; hp.set(1, 420.0, 0.7071, R); hp2.set(1, 420.0, 0.7071, R); lp.set(0, 9500.0 + 5000.0 * b, 0.7071, R); // real parts are all bright: nothing low
+        BQ hp, hp2, lp; hp.set(1, 55.0, 0.7071, R); hp2.set(1, 55.0, 0.7071, R); lp.set(0, 7000.0 + 6000.0 * b, 0.7071, R); // weight down to ~60 Hz, highs rounded off
         for (auto& v : y) v = lp.process(hp2.process(hp.process(v)));
         for (auto& v : y) v = std::atan(1.7 * v) / 1.7; // a firm, soft clip: fat, with no hard edges
     }

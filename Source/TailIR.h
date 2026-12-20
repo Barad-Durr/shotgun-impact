@@ -349,6 +349,59 @@ inline std::shared_ptr<PIR> buildTailIR(int env, float size, float length, int v
         }
         for (size_t k = 0; k < len; ++k) { dL[k] *= g[k]; dR[k] *= g[k]; }
     }
+    if (env <= 2) // rolling thunder: outdoors the low end of the shot comes back from far hills, tree lines and houses as
+    {             // broad rumbles that swell and fade (rise fast, fall slowly), low and soft, never as a single knock.
+                  // How much of it there is changes from variant to variant: from a calm tail to a big roll.
+        const double u0 = plain ? 0.5 : rng.uni();
+        const double amtR = (env == 0 ? 0.55 + 1.0 * u0 : env == 1 ? 0.35 + 0.55 * u0 : 0.30 + 0.50 * u0) * mj(0.10);
+        const double fLp = env == 0 ? 420.0 : env == 1 ? 320.0 : 600.0;
+        // the level of the field around each moment (80 ms windows), so a roll always sits relative to the tail
+        const size_t W = (size_t) (0.08 * sr);
+        std::vector<double> ref(len, 0.0);
+        {
+            std::vector<double> pw(len + 1, 0.0);
+            for (size_t k = 0; k < len; ++k) pw[k + 1] = pw[k] + 0.5 * (dL[k] * dL[k] + dR[k] * dR[k]);
+            for (size_t k = 0; k < len; ++k) { const size_t a = k > W / 2 ? k - W / 2 : 0, b = std::min(len, k + W / 2); ref[k] = std::sqrt((pw[b] - pw[a]) / (double) std::max<size_t>(1, b - a)); }
+        }
+        // the shape: a few rumbles, more of them in a longer tail
+        const int m = (env == 0 ? 2 : 1) + (int) std::lround((env == 0 ? 0.8 : 0.5) * Tlen * (0.6 + 0.8 * (plain ? 0.5 : rng.uni())));
+        std::vector<double> gl(len, 0.0), gr(len, 0.0);
+        for (int i = 0; i < m; ++i)
+        {
+            const double u = ((double) i + 0.15 + 0.7 * rng.uni()) / (double) m;
+            const double tc = pre * 0.001 + Tlen * (0.06 + 0.70 * u) * mj(0.04);
+            const double w = (0.18 + 0.30 * rng.uni()) * (0.7 + 0.5 * Tlen / 3.0), wr = 0.35 * w;
+            const double amp = (0.7 + 0.6 * rng.uni()) * (1.0 - 0.35 * u), pan = 0.15 * rng.bi();
+            const size_t a = (size_t) std::max(0.0, (tc - 3.5 * wr) * sr), b = std::min(len, (size_t) ((tc + 3.5 * w) * sr));
+            for (size_t k = a; k < b; ++k)
+            {
+                const double x = (double) k / sr - tc, sg = x < 0.0 ? wr : w, v = amp * std::exp(-0.5 * (x / sg) * (x / sg));
+                gl[k] += v * (1.0 + pan); gr[k] += v * (1.0 - pan);
+            }
+        }
+        // the rumble itself: low noise, mostly the same in both ears, with a slow grain inside (thunder is never smooth)
+        off::BQ l1[2], l2[2], h1[2], gm;
+        for (int c = 0; c < 2; ++c) { l1[c].set(0, fLp, 0.7071, sr); l2[c].set(0, fLp * 1.2, 0.7071, sr); h1[c].set(1, 40.0, 0.7071, sr); }
+        gm.set(0, 7.0, 0.7071, sr);
+        Rng nr((uint64_t) (variant * 6151 + env * 307 + micro * 89 + 3));
+        std::vector<double> xl(len), xr(len), gr8(len);
+        double el = 0, er = 0, eg = 0;
+        for (size_t k = 0; k < len; ++k)
+        {
+            const double c = nr.gauss(), il = nr.gauss(), ir = nr.gauss();
+            xl[k] = h1[0].process(l2[0].process(l1[0].process(0.85 * c + 0.45 * il)));
+            xr[k] = h1[1].process(l2[1].process(l1[1].process(0.85 * c + 0.45 * ir)));
+            gr8[k] = gm.process(nr.gauss());
+            el += xl[k] * xl[k]; er += xr[k] * xr[k]; eg += gr8[k] * gr8[k];
+        }
+        const double nl = 1.0 / std::sqrt(el / (double) len + 1e-30), nrm = 1.0 / std::sqrt(er / (double) len + 1e-30), ng = 1.0 / std::sqrt(eg / (double) len + 1e-30);
+        for (size_t k = 0; k < len; ++k)
+        {
+            const double grain = std::max(0.2, 1.0 + 0.45 * gr8[k] * ng);
+            dL[k] += xl[k] * nl * gl[k] * ref[k] * amtR * grain * 1.3;
+            dR[k] += xr[k] * nrm * gr[k] * ref[k] * amtR * grain * 1.3;
+        }
+    }
     std::vector<double> L(dL), R(dR);
     // the echoes; no two are evenly spaced, and with another variant they move a little
     double endMax = 0;
