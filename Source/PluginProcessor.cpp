@@ -321,7 +321,7 @@ juce::File ShotgunProcessor::getExportFolder() const
     const juce::File chosen(apvts.state.getProperty("exportDir").toString());
     if (chosen.getFullPathName().isNotEmpty() && chosen.isDirectory())
         return chosen;
-    return juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile("Shotgun Impact Exports");
+    return juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile("Gunshot Builder Exports");
 }
 
 void ShotgunProcessor::setExportFolder(const juce::File& folder)
@@ -338,7 +338,7 @@ juce::File ShotgunProcessor::defaultExportFile(int layer) const
     juce::String what = own.isEmpty() ? (layer == sgi::LCrack ? juce::String(sgi::mechModeName(getMechMode())).replace(" ", "") + juce::String("_") + juce::String(sgi::mechPartName(getMechMode(), getMechPart())).replace(" ", "").replace(".", "") + juce::String("_") : juce::String("synth")) + juce::String(getVariant(layer) + 1) : own;
     what = what.removeCharacters("\\/:*?\"<>|");
     if (own.isNotEmpty()) what = juce::File(what).getFileNameWithoutExtension();
-    const juce::String base = juce::String("ShotgunImpact_") + layerName(layer) + "_" + what;
+    const juce::String base = juce::String("GunshotBuilder_") + layerName(layer) + "_" + what;
     juce::File f = dir.getChildFile(base + ".wav");
     for (int i = 2; f.exists() && i < 1000; ++i)
         f = dir.getChildFile(base + "_" + juce::String(i) + ".wav");
@@ -383,7 +383,7 @@ void ShotgunProcessor::startExportSet(int count, float variation, int what)
     juce::String token = kindsOn != 1 ? juce::String("Set") : only == sgi::kExportAll ? juce::String("Shot") : juce::String(sgi::layerNameOf(only));
     if (kindsOn == 1 && only == sgi::LCrack) token += "_" + juce::String(sgi::mechModeName(p.mechMode)).replace(" ", "") + "_" + juce::String(sgi::mechPartName(p.mechMode, p.mechPart)).replace(" ", "").replace(".", "");
     const bool placeMatters = kindsOn != 1 || only == sgi::kExportAll || only == sgi::LTail;
-    const juce::String base = juce::String("ShotgunImpact_") + token + (placeMatters ? juce::String("_") + sgi::envName(p.tailEnv) : juce::String());
+    const juce::String base = juce::String("GunshotBuilder_") + token + (placeMatters ? juce::String("_") + sgi::envName(p.tailEnv) : juce::String());
     juce::File folder = dir.getChildFile(base);
     for (int i = 2; folder.exists() && i < 1000; ++i)
         folder = dir.getChildFile(base + "_" + juce::String(i));

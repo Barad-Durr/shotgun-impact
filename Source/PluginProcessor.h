@@ -24,7 +24,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "Shotgun Impact"; }
+    const juce::String getName() const override { return "Gunshot Builder"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
@@ -57,9 +57,9 @@ public:
     int getTailEnv() const { return tailEnv.load(); }
 
     // ---- save one layer as a WAV file (to drag onto a track, or to keep) ----
-    juce::File getExportFolder() const;                  // where files go (remembered); default Music/Shotgun Impact Exports
+    juce::File getExportFolder() const;                  // where files go (remembered); default Music/Gunshot Builder Exports
     void setExportFolder(const juce::File& folder);
-    juce::File defaultExportFile(int layer) const;        // a new name in Music/Shotgun Impact Exports
+    juce::File defaultExportFile(int layer) const;        // a new name in Music/Gunshot Builder Exports
     bool exportLayerTo(int layer, const juce::File& target); // false = nothing to save (e.g. the knob is at zero)
     // ---- save a SET: the same sound several times, a little different each time (works in the background) ----
     void startExportSet(int count, float variation, int what);  // what: switches, see Exporter.h (full shot, each layer)

@@ -12,10 +12,10 @@ const char* kHintText[pFxBase] = {
     "Makes the hit of your shot harder and sharper.",
     "Adds a deep low boom under the shot. Turn right for more.",
     "Lower = deeper, slower thump.  Higher = tighter, punchier.",
-    "The clicks and clacks of the weapon's moving parts. Pick the weapon type in the sound box.",
+    "Weapon handling: reloads, magazine, slide, bolt, pump, trigger. Pick the weapon and the action in the sound box.",
     "Left = duller, softer metal.  Right = brighter, sharper clicks.",
     "Left = narrow (mono).  Middle = natural.  Right = extra wide.",
-    "How long the mechanism sound runs: 1 to 4 seconds. Longer = more handling sounds of the chosen weapon, in a random order.",
+    "How slowly the hands work: 1 s quick ... 4 s calm, with natural pauses between the steps (a reload has the most room).",
     "Adds meat in the middle, so thin shots sound fuller.",
     "Left = narrow (mono).  Middle = natural.  Right = extra wide.",
     "Adds the echo and room that follows the shot.",
@@ -1336,7 +1336,7 @@ void MainPanel::setHint(int idx)
         const int ly = idx - 100;
         hintTitle = juce::String(layerName(ly)) + "  \xc2\xb7  SOUND";
         hintText = ly == sgi::LTail ? "Click to choose the place (field, forest, street, hangar...) or your own tail. Arrows: a new version of that place."
-                                    : ly == sgi::LCrack ? "Click to choose the weapon (pistol, rifle, bolt action, shotgun, grenade, safety, magazine) or your own sounds. Arrows: a new take of the same weapon."
+                                    : ly == sgi::LCrack ? "Click to choose the weapon and the action (reload, mag out, mag in, slide, bolt, pump, trigger, shell...) or your own sounds. Arrows: a new take of the same action."
                                     : "Click to choose your own sounds. Arrows: a new synth variant every time.";
         hintColour = layerCol[ly];
     }
@@ -1457,8 +1457,8 @@ void MainPanel::paint(juce::Graphics& g)
     {
         juce::AttributedString as;
         const juce::Font f = font(30.0f).withExtraKerningFactor(0.06f);
-        as.append("SHOTGUN ", f, kText);
-        as.append("IMPACT", f, kAccent);
+        as.append("GUNSHOT ", f, kText);
+        as.append("BUILDER", f, kAccent);
         as.draw(g, juce::Rectangle<float>(84.0f, 20.0f, 420.0f, 42.0f));
     }
     g.setColour(kDim);
@@ -1490,7 +1490,7 @@ void MainPanel::paint(juce::Graphics& g)
     const int ms = (int) std::lround((double) proc.getLatencySamples() * 1000.0 / sr);
     g.setFont(font(10.0f));
     g.drawText("LATENCY  " + juce::String(ms) + " ms", 940, 28, 136, 14, juce::Justification::centredRight, false);
-    g.drawText("BUILD 36", 940, 44, 136, 14, juce::Justification::centredRight, false);
+    g.drawText("BUILD 38", 940, 44, 136, 14, juce::Justification::centredRight, false);
 
     // hint bar
     const juce::Rectangle<float> hb(24.0f, 768.0f, 1052.0f, 28.0f);

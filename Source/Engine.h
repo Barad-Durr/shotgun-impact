@@ -1,5 +1,5 @@
 #pragma once
-// Shotgun Impact: sound engine (plain C++, no JUCE).
+// Gunshot Builder: sound engine (plain C++, no JUCE).
 // Finds each gunshot by itself, adds layers (punch, kick, crack, body, tail), moves the whole
 // thing away (distance), glues it and keeps it under the ceiling.
 #include <algorithm>

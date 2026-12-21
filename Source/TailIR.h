@@ -37,8 +37,8 @@ struct TailEnv
 inline const TailEnv& tailEnv(int i)
 {
     static const TailEnv e[kNumEnv] = {
-        /* FIELD  */ { 0.22f, 0.80f, { 0.90f, 1.25f, 1.25f, 1.00f, 0.75f, 0.50f, 0.45f }, 22, 60, 0.9f, 1.8f, -1.0f, 30, 0.0f, 1200, 0.28f },
-        /* FOREST */ { 0.28f, 0.95f, { 0.80f, 1.10f, 1.20f, 0.95f, 0.70f, 0.45f, 0.30f }, 8, 20, 0.8f, 1.6f, -1.0f, 35, 0.0f, 1100, 0.18f },
+        /* FIELD  */ { 0.22f, 0.80f, { 0.90f, 1.25f, 1.25f, 1.00f, 0.75f, 0.50f, 0.45f }, 10, 25, 0.9f, 1.8f, -1.0f, 90, 0.0f, 1200, 0.28f },
+        /* FOREST */ { 0.28f, 0.95f, { 0.80f, 1.10f, 1.20f, 0.95f, 0.70f, 0.45f, 0.30f }, 8, 20, 0.8f, 1.6f, -1.0f, 60, 0.0f, 1100, 0.18f },
         /* STREET */ { 0.60f, 2.00f, { 0.90f, 1.10f, 1.20f, 1.02f, 0.88f, 0.70f, 0.52f }, 9, 24, 0.7f, 1.7f, -8.0f, 16, 0.0f, 3000, 0.28f },
         /* ROOM   */ { 0.16f, 0.60f, { 1.15f, 1.10f, 1.00f, 0.90f, 0.74f, 0.52f, 0.32f }, 4.0f, 8.0f, 0.8f, 1.6f, -6.0f, 4, 0.0f, 3500, 0.32f },
         /* HALL   */ { 1.20f, 3.60f, { 1.25f, 1.15f, 1.0f, 0.88f, 0.68f, 0.48f, 0.28f }, 16, 38, 0.8f, 1.6f, -5.0f, 24, 0.0f, 3500, 0.15f },
@@ -433,6 +433,19 @@ inline std::shared_ptr<PIR> buildTailIR(int env, float size, float length, int v
     { // the smoothing may leave a little before the start: nothing may sound before the first reflection
         const size_t z = (size_t) (std::max(0.0, pre - 2.0) * 0.001 * sr);
         for (size_t i = 0; i < z && i < len; ++i) { const double x = (double) i / (double) std::max<size_t>(1, z); const double g2 = x * x; L[i] *= g2; R[i] *= g2; }
+    }
+    if (env <= 2) // outdoors the far reflections come over long paths through the air: the start of the tail is dull and
+    {             // the highs grow in slowly, so the shot's crack never comes back as a hard slap ("bullet on a steel wall")
+        const double g0 = env == 0 ? 0.22 : env == 1 ? 0.28 : 0.45, rampMs = env == 0 ? 220.0 : env == 1 ? 170.0 : 110.0;
+        const size_t a0 = (size_t) (pre * 0.001 * sr), n = (size_t) (rampMs * 0.001 * sr);
+        off::BQ lp[2]; lp[0].set(0, 1100.0, 0.7071, sr); lp[1].set(0, 1100.0, 0.7071, sr);
+        for (size_t i = 0; i < std::min(len, a0 + n + 1); ++i)
+        {
+            const double lo = lp[0].process(L[i]), ro = lp[1].process(R[i]);
+            const double u = i < a0 ? 0.0 : std::min(1.0, (double) (i - a0) / (double) n);
+            const double g = g0 + (1.0 - g0) * (0.5 - 0.5 * std::cos(off::kPi * u));
+            L[i] = lo + (L[i] - lo) * g; R[i] = ro + (R[i] - ro) * g;
+        }
     }
     double eAll = 0;
     for (size_t i = 0; i < len; ++i) eAll += L[i] * L[i] + R[i] * R[i];
