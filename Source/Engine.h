@@ -21,6 +21,9 @@ constexpr float kPi = 3.14159265358979f;
 enum Layer { LPunch = 0, LKick, LCrack, LBody, LTail, NumLayers };
 inline const char* layerNameOf(int ly) { static const char* n[5] = { "Punch", "Kick", "Mechanism", "Body", "Tail" }; return n[ly < 0 ? 0 : ly > 4 ? 4 : ly]; }
 
+// one button: every take of the tail is a new place, all of them in turn (field, hall, forest, hangar, street, cave,
+// room, tunnel) and then again with other details
+inline int tailEnvOf(int var) { static const int order[8] = { 0, 4, 1, 5, 2, 7, 3, 6 }; return order[((var + (var / 8) * 3) % 8 + 8) % 8]; }
 inline const char* envName(int i)
 {
     static const char* n[kNumEnv] = { "FIELD", "FOREST", "STREET", "ROOM", "HALL", "HANGAR", "TUNNEL", "CAVE" };
@@ -764,7 +767,7 @@ public:
             if (ly == LKick) bTune = tune;
             if (ly == LCrack) { bBright = bright; bLen = len; bMode = mode; bPart = part; }
         }
-        const int env = rEnv.load(), size = rSize.load(), tlen = rTLen.load(), tv = rTVar.load();
+        const int env = tailEnvOf(rTVar.load()), size = rSize.load(), tlen = rTLen.load(), tv = rTVar.load();
         if (env != bEnv || size != bSize || tlen != bTLen || tv != bTVar || microChanged)
         {
             // engine (look-ahead) and convolution (one block) delay the sound: the response is moved back by the difference

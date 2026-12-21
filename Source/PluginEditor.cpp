@@ -12,10 +12,10 @@ const char* kHintText[pFxBase] = {
     "Makes the hit of your shot harder and sharper.",
     "Adds a deep low boom under the shot. Turn right for more.",
     "Lower = deeper, slower thump.  Higher = tighter, punchier.",
-    "Weapon handling: reloads, magazine, slide, bolt, pump, trigger. Pick the weapon and the action in the sound box.",
+    "Weapon handling: every take (arrows) is a new piece of handling - slide, bolt, magazine, pump, shells - of a different weapon.",
     "Left = duller, softer metal.  Right = brighter, sharper clicks.",
     "Left = narrow (mono).  Middle = natural.  Right = extra wide.",
-    "How slowly the hands work: 1 s quick ... 4 s calm, with natural pauses between the steps (a reload has the most room).",
+    "How long the mechanism sound runs: 1 to 4 seconds. Longer = a few more actions, with calm pauses between them.",
     "Adds meat in the middle, so thin shots sound fuller.",
     "Left = narrow (mono).  Middle = natural.  Right = extra wide.",
     "Adds the echo and room that follows the shot.",
@@ -173,9 +173,7 @@ void SoundBox::paint(juce::Graphics& g)
 
     const juce::String name = proc.getSoundName(layer);
     const bool synth = name.isEmpty();
-    const juce::String synthName = layer == sgi::LTail ? juce::String("SYNTH ") + sgi::envName(proc.getTailEnv())
-                                 : layer == sgi::LCrack ? juce::String(sgi::mechModeName(proc.getMechMode())) + juce::String(" \xc2\xb7 ") + sgi::mechPartName(proc.getMechMode(), proc.getMechPart())
-                                                        : juce::String("SYNTH ") + layerName(layer);
+    const juce::String synthName = layer == sgi::LCrack ? juce::String("SYNTH MECHANISM") : juce::String("SYNTH ") + layerName(layer);
     const int w = getWidth(), h = getHeight();
 
     // the two arrows: next / previous variant (or next / previous file of the folder)
@@ -227,20 +225,11 @@ void SoundBox::showMenu()
     const juce::StringArray names = proc.listSounds(layer);
     if (layer == sgi::LTail)
     {
-        for (int e = 0; e < sgi::kNumEnv; ++e)
-            m.addItem(10 + e, juce::String::fromUTF8(kEnvLong[e]), true, current.isEmpty() && proc.getTailEnv() == e);
+        m.addItem(1, "SYNTH TAIL", true, current.isEmpty());
     }
     else if (layer == sgi::LCrack)
     {
-        // first the weapon, then the part of it: a sub menu for every weapon
-        for (int k = 0; k < sgi::mechModeCount(); ++k)
-        {
-            juce::PopupMenu sub;
-            for (int pt = 0; pt < sgi::mechPartCount(k); ++pt)
-                sub.addItem(100000 + k * 100 + pt, sgi::mechPartName(k, pt), true,
-                            current.isEmpty() && proc.getMechMode() == k && proc.getMechPart() == pt);
-            m.addSubMenu(sgi::mechModeName(k), sub, true);
-        }
+        m.addItem(1, "SYNTH MECHANISM", true, current.isEmpty());
     }
     else
         m.addItem(1, juce::String("SYNTH ") + layerName(layer), true, current.isEmpty());
@@ -1335,8 +1324,8 @@ void MainPanel::setHint(int idx)
     {
         const int ly = idx - 100;
         hintTitle = juce::String(layerName(ly)) + "  \xc2\xb7  SOUND";
-        hintText = ly == sgi::LTail ? "Click to choose the place (field, forest, street, hangar...) or your own tail. Arrows: a new version of that place."
-                                    : ly == sgi::LCrack ? "Click to choose the weapon and the action (reload, mag out, mag in, slide, bolt, pump, trigger, shell...) or your own sounds. Arrows: a new take of the same action."
+        hintText = ly == sgi::LTail ? "Click to choose the synth or your own tails. Arrows: a new tail - each take is a different place and reverb."
+                                    : ly == sgi::LCrack ? "Click to choose the synth or your own sounds. Arrows: a new take - new mechanism sounds."
                                     : "Click to choose your own sounds. Arrows: a new synth variant every time.";
         hintColour = layerCol[ly];
     }
@@ -1490,7 +1479,7 @@ void MainPanel::paint(juce::Graphics& g)
     const int ms = (int) std::lround((double) proc.getLatencySamples() * 1000.0 / sr);
     g.setFont(font(10.0f));
     g.drawText("LATENCY  " + juce::String(ms) + " ms", 940, 28, 136, 14, juce::Justification::centredRight, false);
-    g.drawText("BUILD 38", 940, 44, 136, 14, juce::Justification::centredRight, false);
+    g.drawText("BUILD 39", 940, 44, 136, 14, juce::Justification::centredRight, false);
 
     // hint bar
     const juce::Rectangle<float> hb(24.0f, 768.0f, 1052.0f, 28.0f);

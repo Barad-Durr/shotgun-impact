@@ -381,9 +381,7 @@ void ShotgunProcessor::startExportSet(int count, float variation, int what)
     if (what & sgi::kSetShotBit) { ++kindsOn; only = sgi::kExportAll; }
     for (int ly = 0; ly < sgi::NumLayers; ++ly) if (what & sgi::kSetLayerBit(ly)) { ++kindsOn; only = ly; }
     juce::String token = kindsOn != 1 ? juce::String("Set") : only == sgi::kExportAll ? juce::String("Shot") : juce::String(sgi::layerNameOf(only));
-    if (kindsOn == 1 && only == sgi::LCrack) token += "_" + juce::String(sgi::mechModeName(p.mechMode)).replace(" ", "") + "_" + juce::String(sgi::mechPartName(p.mechMode, p.mechPart)).replace(" ", "").replace(".", "");
-    const bool placeMatters = kindsOn != 1 || only == sgi::kExportAll || only == sgi::LTail;
-    const juce::String base = juce::String("GunshotBuilder_") + token + (placeMatters ? juce::String("_") + sgi::envName(p.tailEnv) : juce::String());
+    const juce::String base = juce::String("GunshotBuilder_") + token;
     juce::File folder = dir.getChildFile(base);
     for (int i = 2; folder.exists() && i < 1000; ++i)
         folder = dir.getChildFile(base + "_" + juce::String(i));
